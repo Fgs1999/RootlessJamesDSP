@@ -176,7 +176,7 @@ void checkStartEnd(float **signal, int channels, int nsamples, float normalizedD
 		for (j = 1; j < nsamples; j++)
 		{
 			if (fabsf(signal[i][j]) > max)
-				max = signal[i][j];
+				max = fabsf(signal[i][j]);
 		}
 	}
 	max = 1.0f / ((max < FLT_EPSILON) ? (max + FLT_EPSILON) : max);
@@ -560,7 +560,7 @@ JNIEXPORT jfloatArray JNICALL Java_me_timschneeberger_rootlessjamesdsp_interop_J
 			{
 				outPtr[i] = &splittedBuffer[i][range[0]];
 				circshift(outPtr[i], xLen, javaAdvSetPtr[i + 2]);
-				for (int j = 0; j < javaAdvSetPtr[i + 2] - 1; j++)
+				for (int j = 0; j < javaAdvSetPtr[i + 2] - 1 && j < xLen; j++)
 					outPtr[i][j] = 0.0f;
 			}
 		}
@@ -584,7 +584,8 @@ JNIEXPORT jfloatArray JNICALL Java_me_timschneeberger_rootlessjamesdsp_interop_J
 				th[i].y = splittedBuffer;
 				th[i].sampleShift = range[0];
 			}
-			th[spawnNthread - 1].rangeMax = channels;
+			if (spawnNthread > 0)
+				th[spawnNthread - 1].rangeMax = channels;
 			for (i = 0; i < spawnNthread; i++)
 				pthread_create(&pthread[i], 0, mpsMulticore, &th[i]);
 			for (i = 0; i < taskPerThread; i++)
@@ -603,19 +604,19 @@ JNIEXPORT jfloatArray JNICALL Java_me_timschneeberger_rootlessjamesdsp_interop_J
 				{
 					outPtr[i] = &splittedBuffer[i][range[0]];
 					circshift(outPtr[i], xLen, autoShifts[i]);
-					for (int j = 0; j < autoShifts[i] - 1; j++)
+					for (int j = 0; j < autoShifts[i] - 1 && j < xLen; j++)
 						outPtr[i][j] = 0.0f;
 				}
 			}
 			else
 			{
-				checkStartEnd(splittedBuffer, channels, alloc, startCutdB, endCutdB, range);
+				checkStartEnd(splittedBuffer, channels, alloc * 2, startCutdB, endCutdB, range);
 				xLen = range[1];
 				for (i = 0; i < channels; i++)
 				{
 					outPtr[i] = &splittedBuffer[i][0];
 					circshift(outPtr[i], xLen, javaAdvSetPtr[i + 2]);
-					for (int j = 0; j < javaAdvSetPtr[i + 2] - 1; j++)
+					for (int j = 0; j < javaAdvSetPtr[i + 2] - 1 && j < xLen; j++)
 						outPtr[i][j] = 0.0f;
 				}
 			}
@@ -630,7 +631,7 @@ JNIEXPORT jfloatArray JNICALL Java_me_timschneeberger_rootlessjamesdsp_interop_J
 		for (i = 0; i < channels; i++)
 		{
 			circshift(splittedBuffer[i], frameCount, javaAdvSetPtr[i + 2]);
-			for (int j = 0; j < javaAdvSetPtr[i + 2] - 1; j++)
+			for (int j = 0; j < javaAdvSetPtr[i + 2] - 1 && j < frameCount; j++)
 				splittedBuffer[i][j] = 0.0f;
 		}
         crc32 = channel_joinFloat_crc(splittedBuffer, channels, pFrameBuffer, frameCount);
