@@ -10,6 +10,8 @@ import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.annotation.XmlRes
 import androidx.appcompat.app.AlertDialog
+import androidx.preference.EditTextPreference
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.Preference.SummaryProvider
 import androidx.preference.PreferenceFragmentCompat
@@ -96,7 +98,10 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
         })
 
         when(args.getInt(BUNDLE_XML_RES)) {
-            R.xml.dsp_convolver_preferences -> setupConvolverSampleRateFiles()
+            R.xml.dsp_convolver_preferences -> {
+                setupConvolverSampleRateFiles()
+                setupConvolverModeDependency()
+            }
             R.xml.dsp_liveprog_preferences -> {
                 val liveprogParams = findPreference<Preference>(getString(R.string.key_liveprog_params))
                 val liveprogEdit = findPreference<Preference>(getString(R.string.key_liveprog_edit))
@@ -292,6 +297,21 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
         }
 
         updateSummary()
+    }
+
+    private fun setupConvolverModeDependency() {
+        val modePreference = findPreference<ListPreference>(getString(R.string.key_convolver_mode))
+        val advPreference = findPreference<EditTextPreference>(getString(R.string.key_convolver_adv_imp))
+
+        fun updateEnabled() {
+            advPreference?.isEnabled = modePreference?.value != "3"
+        }
+
+        updateEnabled()
+        modePreference?.setOnPreferenceChangeListener { _, newValue ->
+            advPreference?.isEnabled = newValue != "3"
+            true
+        }
     }
 
     override fun onCreateRecyclerView(
