@@ -5,11 +5,13 @@ on:
       - master
       - "Unificación"
       - feat/jsfx-host-foundation
+      - convolver
   push:
     branches:
       - master
       - "Unificación"
       - feat/jsfx-host-foundation
+      - convolver
     tags:
       - v*
   workflow_dispatch:

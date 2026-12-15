@@ -199,6 +199,7 @@
     <string name="convolver_convolution_mode_original">Original</string>
     <string name="convolver_convolution_mode_shrink">Shrink</string>
     <string name="convolver_convolution_mode_minimum_phase_shrink">Minimum phase transform and shrink</string>
+    <string name="convolver_convolution_mode_automatic">Automatic trim and delay</string>
 
     <string name="ddc_enable">ViPER-DDC</string>
     <string name="ddc_file">DDC file</string>

@@ -215,6 +215,66 @@ void checkStartEnd(float **signal, int channels, int nsamples, float normalizedD
 	range[0] = firstSmpsPrevious != (nsamples - 1) ? firstSmpsPrevious : 0;
 	range[1] = lastSmpsPrevious + 1;
 }
+void autoTrimAndDelay(float **signal, int channels, int nsamples, int range[2], int shifts[4])
+{
+	float peak = 0.0f;
+	for (int c = 0; c < channels; c++)
+		for (int j = 0; j < nsamples; j++)
+			if (fabsf(signal[c][j]) > peak)
+				peak = fabsf(signal[c][j]);
+	int tailStart = (nsamples * 9) / 10;
+	if (tailStart < 1)
+		tailStart = 1;
+	double sumsq = 0.0;
+	int ntail = 0;
+	for (int c = 0; c < channels; c++)
+		for (int j = tailStart; j < nsamples; j++)
+		{
+			sumsq += (double)signal[c][j] * signal[c][j];
+			ntail++;
+		}
+	float rms = (ntail > 0) ? (float)sqrt(sumsq / ntail) : 0.0f;
+	float threshold = rms * 4.0f;
+	if (threshold < peak * 1e-4f)
+		threshold = peak * 1e-4f;
+	if (threshold <= 0.0f)
+		threshold = peak * 1e-3f;
+	int first = nsamples;
+	int last = 0;
+	for (int c = 0; c < channels; c++)
+		for (int j = 0; j < nsamples; j++)
+			if (fabsf(signal[c][j]) > threshold)
+			{
+				if (j < first)
+					first = j;
+				if (j > last)
+					last = j;
+			}
+	if (first >= nsamples)
+	{
+		first = 0;
+		last = nsamples - 1;
+	}
+	range[0] = first;
+	range[1] = last + 1;
+	for (int c = 0; c < channels; c++)
+	{
+		int fs = range[1];
+		for (int j = range[0]; j < range[1]; j++)
+		{
+			if (fabsf(signal[c][j]) > threshold)
+			{
+				fs = j;
+				break;
+			}
+		}
+		shifts[c] = fs - range[0];
+		if (shifts[c] < 0)
+			shifts[c] = 0;
+		if (shifts[c] >= (range[1] - range[0]))
+			shifts[c] = 0;
+	}
+}
 #include "../libsamplerate/samplerate.h"
 #define DRMP3_IMPLEMENTATION
 #include "../dr_mp3.h"
@@ -418,6 +478,9 @@ float* loadAudioFile(const char *filename, double targetFs, unsigned int *channe
 }
 
 int validateAdvImpParameter(int frameCount, int convMode, jint* advSetPtr, jsize advSetSize) {
+	/* Mode 3 (Automatic) does not use manual advanced params. */
+	if (convMode == 3)
+		return 1;
 	int frameCountGE8 = frameCount < 8 ? 8 : frameCount;
     int splittedBufferSize = convMode == 2 ? (2 * frameCountGE8) : frameCount;
     for(int i = 2; i < advSetSize; i++) {
@@ -465,7 +528,7 @@ JNIEXPORT jfloatArray JNICALL Java_me_timschneeberger_rootlessjamesdsp_interop_J
 		alloc = 8;
 	for (i = 0; i < channels; i++)
 	{
-		if (convMode == 2)
+		if (convMode == 2 || convMode == 3)
 		{
 			splittedBuffer[i] = (float*)malloc(alloc * 2 * sizeof(float));
 			memset(splittedBuffer[i], 0, alloc * 2 * sizeof(float));
@@ -531,14 +594,30 @@ JNIEXPORT jfloatArray JNICALL Java_me_timschneeberger_rootlessjamesdsp_interop_J
 			free(pthread);
 			free(th);
 			freeMpsFFTData(&fd);
-			checkStartEnd(splittedBuffer, channels, alloc, startCutdB, endCutdB, range);
-			xLen = range[1];
-			for (i = 0; i < channels; i++)
+			if (convMode == 3)
 			{
-				outPtr[i] = &splittedBuffer[i][0];
-				circshift(outPtr[i], xLen, javaAdvSetPtr[i + 2]);
-				for (int j = 0; j < javaAdvSetPtr[i + 2] - 1; j++)
-					outPtr[i][j] = 0.0f;
+				int autoShifts[4] = {0, 0, 0, 0};
+				autoTrimAndDelay(splittedBuffer, channels, alloc * 2, range, autoShifts);
+				xLen = range[1] - range[0];
+				for (i = 0; i < channels; i++)
+				{
+					outPtr[i] = &splittedBuffer[i][range[0]];
+					circshift(outPtr[i], xLen, autoShifts[i]);
+					for (int j = 0; j < autoShifts[i] - 1; j++)
+						outPtr[i][j] = 0.0f;
+				}
+			}
+			else
+			{
+				checkStartEnd(splittedBuffer, channels, alloc, startCutdB, endCutdB, range);
+				xLen = range[1];
+				for (i = 0; i < channels; i++)
+				{
+					outPtr[i] = &splittedBuffer[i][0];
+					circshift(outPtr[i], xLen, javaAdvSetPtr[i + 2]);
+					for (int j = 0; j < javaAdvSetPtr[i + 2] - 1; j++)
+						outPtr[i][j] = 0.0f;
+				}
 			}
 		}
 		unsigned int totalFrames = xLen * channels;
