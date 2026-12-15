@@ -327,9 +327,12 @@ void JamesDSPProcess(JamesDSPLib *jdsp, size_t n)
 	jdsp_lock(jdsp);
 	// Convolver
 	{
-		float wetMix = jdsp->convolverWetMix;
+		float targetMix = jdsp->convolverWetMix;
 		float wetGain = jdsp->convolverWetGain;
-		int doMix = jdsp->convolverEnabled && (wetMix < 0.9999f || wetGain != 1.0f);
+		float alpha = 1.0f - expf(-((float)n) / (jdsp->fs * 0.02f + 1.0f));
+		jdsp->convolverWetMixSmooth += (targetMix - jdsp->convolverWetMixSmooth) * alpha;
+		float wetMix = jdsp->convolverWetMixSmooth;
+		int doMix = jdsp->convolverEnabled && (targetMix < 0.9999f || wetMix < 0.9999f || wetGain != 1.0f);
 		float *dry0 = NULL;
 		float *dry1 = NULL;
 		if (doMix)
@@ -347,11 +350,13 @@ void JamesDSPProcess(JamesDSPLib *jdsp, size_t n)
 				jdsp->conv.process(jdsp, n);
 		if (doMix && dry0 && dry1)
 		{
-			float dryGain = 1.0f - wetMix;
+			float angle = wetMix * (3.14159265f * 0.5f);
+			float wetG = sinf(angle);
+			float dryG = cosf(angle);
 			for (size_t i = 0; i < n; i++)
 			{
-				jdsp->tmpBuffer[0][i] = dry0[i] * dryGain + jdsp->tmpBuffer[0][i] * wetMix * wetGain;
-				jdsp->tmpBuffer[1][i] = dry1[i] * dryGain + jdsp->tmpBuffer[1][i] * wetMix * wetGain;
+				jdsp->tmpBuffer[0][i] = dry0[i] * dryG + jdsp->tmpBuffer[0][i] * wetG * wetGain;
+				jdsp->tmpBuffer[1][i] = dry1[i] * dryG + jdsp->tmpBuffer[1][i] * wetG * wetGain;
 			}
 		}
 		if (dry0) free(dry0);
@@ -414,9 +419,12 @@ void JamesDSPProcessCheckBenchmarkReady(JamesDSPLib *jdsp, size_t n)
 	jdsp_lock(jdsp);
 	// Convolver
 	{
-		float wetMix = jdsp->convolverWetMix;
+		float targetMix = jdsp->convolverWetMix;
 		float wetGain = jdsp->convolverWetGain;
-		int doMix = jdsp->convolverEnabled && (wetMix < 0.9999f || wetGain != 1.0f);
+		float alpha = 1.0f - expf(-((float)n) / (jdsp->fs * 0.02f + 1.0f));
+		jdsp->convolverWetMixSmooth += (targetMix - jdsp->convolverWetMixSmooth) * alpha;
+		float wetMix = jdsp->convolverWetMixSmooth;
+		int doMix = jdsp->convolverEnabled && (targetMix < 0.9999f || wetMix < 0.9999f || wetGain != 1.0f);
 		float *dry0 = NULL;
 		float *dry1 = NULL;
 		if (doMix)
@@ -434,11 +442,13 @@ void JamesDSPProcessCheckBenchmarkReady(JamesDSPLib *jdsp, size_t n)
 				jdsp->conv.process(jdsp, n);
 		if (doMix && dry0 && dry1)
 		{
-			float dryGain = 1.0f - wetMix;
+			float angle = wetMix * (3.14159265f * 0.5f);
+			float wetG = sinf(angle);
+			float dryG = cosf(angle);
 			for (size_t i = 0; i < n; i++)
 			{
-				jdsp->tmpBuffer[0][i] = dry0[i] * dryGain + jdsp->tmpBuffer[0][i] * wetMix * wetGain;
-				jdsp->tmpBuffer[1][i] = dry1[i] * dryGain + jdsp->tmpBuffer[1][i] * wetMix * wetGain;
+				jdsp->tmpBuffer[0][i] = dry0[i] * dryG + jdsp->tmpBuffer[0][i] * wetG * wetGain;
+				jdsp->tmpBuffer[1][i] = dry1[i] * dryG + jdsp->tmpBuffer[1][i] * wetG * wetGain;
 			}
 		}
 		if (dry0) free(dry0);
@@ -1180,6 +1190,7 @@ void JamesDSPInit(JamesDSPLib *jdsp, int n, float sample_rate)
 	Convolver1DConstructor(jdsp);
 	jdsp->convolverWetMix = 1.0f;
 	jdsp->convolverWetGain = 1.0f;
+	jdsp->convolverWetMixSmooth = 1.0f;
 	ArbitraryResponseEqualizerConstructor(jdsp);
 	ArbitraryResponseEqualizerDisable(jdsp);
 	MultimodalEqualizerConstructor(jdsp);

@@ -533,6 +533,7 @@ typedef struct dspsys
 	int convolverEnabled;
 	float convolverWetMix;
 	float convolverWetGain;
+	float convolverWetMixSmooth;
 	Convolver1D conv;
 	// Live programmable effect
 	int liveprogEnabled;
