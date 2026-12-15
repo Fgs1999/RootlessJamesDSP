@@ -1,6 +1,5 @@
 package me.timschneeberger.rootlessjamesdsp.activity
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -34,34 +33,27 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import me.timschneeberger.rootlessjamesdsp.BuildConfig
-import me.timschneeberger.rootlessjamesdsp.MainApplication
 import me.timschneeberger.rootlessjamesdsp.R
 import me.timschneeberger.rootlessjamesdsp.databinding.ActivityDspMainBinding
 import me.timschneeberger.rootlessjamesdsp.databinding.ContentMainBinding
 import me.timschneeberger.rootlessjamesdsp.flavor.CrashlyticsImpl
-import me.timschneeberger.rootlessjamesdsp.flavor.UpdateManager
 import me.timschneeberger.rootlessjamesdsp.fragment.DspFragment
 import me.timschneeberger.rootlessjamesdsp.fragment.FileLibraryDialogFragment
 import me.timschneeberger.rootlessjamesdsp.fragment.LibraryLoadErrorFragment
-import me.timschneeberger.rootlessjamesdsp.interop.JamesDspRemoteEngine
 import me.timschneeberger.rootlessjamesdsp.interop.JamesDspWrapper
 import me.timschneeberger.rootlessjamesdsp.model.ProcessorMessage
 import me.timschneeberger.rootlessjamesdsp.model.preset.Preset
 import me.timschneeberger.rootlessjamesdsp.preference.FileLibraryPreference
 import me.timschneeberger.rootlessjamesdsp.service.BaseAudioProcessorService
-import me.timschneeberger.rootlessjamesdsp.service.RootAudioProcessorService
 import me.timschneeberger.rootlessjamesdsp.service.RootlessAudioProcessorService
 import me.timschneeberger.rootlessjamesdsp.utils.Constants
-import me.timschneeberger.rootlessjamesdsp.utils.Result
 import me.timschneeberger.rootlessjamesdsp.utils.SdkCheck
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.AssetManagerExtensions.installPrivateAssets
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.ContextExtensions.broadcastPresetLoadEvent
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.ContextExtensions.check
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.ContextExtensions.getAppName
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.ContextExtensions.registerLocalReceiver
-import me.timschneeberger.rootlessjamesdsp.utils.extensions.ContextExtensions.requestIgnoreBatteryOptimizations
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.ContextExtensions.restoreDspSettings
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.ContextExtensions.sendLocalBroadcast
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.ContextExtensions.showAlert
@@ -73,7 +65,6 @@ import me.timschneeberger.rootlessjamesdsp.utils.extensions.PermissionExtensions
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.PermissionExtensions.hasProjectMediaAppOp
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.PermissionExtensions.hasRecordPermission
 import me.timschneeberger.rootlessjamesdsp.utils.isPlugin
-import me.timschneeberger.rootlessjamesdsp.utils.isRoot
 import me.timschneeberger.rootlessjamesdsp.utils.isRootless
 import me.timschneeberger.rootlessjamesdsp.utils.sdkAbove
 import me.timschneeberger.rootlessjamesdsp.utils.storage.StorageUtils
@@ -95,10 +86,7 @@ class MainActivity : BaseActivity() {
     private lateinit var mediaProjectionManager: MediaProjectionManager
     private lateinit var capturePermissionLauncher: ActivityResultLauncher<Intent>
 
-    /* Root version */
     private var hasLoadFailed = false
-    private lateinit var runtimePermissionLauncher: ActivityResultLauncher<Array<String>>
-    private val updateManager: UpdateManager by inject()
 
     private var processorService: BaseAudioProcessorService? = null
     private var processorServiceBound: Boolean = false
@@ -210,20 +198,13 @@ class MainActivity : BaseActivity() {
         // Inflate bottom right menu
         binding.bar.inflateMenu(R.menu.menu_main_bottom)
 
-        if(isPlugin() || (isRoot() && !app.isEnhancedProcessing))
+        if(isPlugin())
             binding.bar.menu.removeItem(R.id.action_blocklist)
 
         binding.bar.setOnMenuItemClickListener { arg0 ->
             when (arg0.itemId) {
                 R.id.action_blocklist -> {
-                    if(!app.isEnhancedProcessing && isRoot()) {
-                        showAlert(
-                            R.string.enhanced_processing_feature_unavailable,
-                            R.string.enhanced_processing_feature_unavailable_content
-                        )
-                    }
-                    else
-                        startActivity(Intent(this, BlocklistActivity::class.java))
+                    startActivity(Intent(this, BlocklistActivity::class.java))
                     true
                 }
                 R.id.action_presets -> {
@@ -286,20 +267,6 @@ class MainActivity : BaseActivity() {
                         requestCapturePermission()
                     }
                 }
-                else if (isRoot()) {
-                    when(JamesDspRemoteEngine.isPluginInstalled()) {
-                        JamesDspRemoteEngine.PluginState.Available -> {
-                            binding.powerToggle.isToggled = !binding.powerToggle.isToggled
-                            prefsApp.set(R.string.key_powered_on, binding.powerToggle.isToggled)
-                        }
-                        JamesDspRemoteEngine.PluginState.Unsupported -> {
-                            toast(getString(R.string.version_mismatch_root_toast))
-                        }
-                        JamesDspRemoteEngine.PluginState.Unavailable -> {
-                            toast(getString(R.string.load_fail_header))
-                        }
-                    }
-                }
                 else if(isPlugin()) {
                     binding.powerToggle.isToggled = !binding.powerToggle.isToggled
                     prefsApp.set(R.string.key_powered_on, binding.powerToggle.isToggled)
@@ -328,42 +295,6 @@ class MainActivity : BaseActivity() {
             }
         }
 
-        // Root: show error if plugin unavailable
-        if(isRoot()) {
-            when(JamesDspRemoteEngine.isPluginInstalled()) {
-                JamesDspRemoteEngine.PluginState.Unavailable -> showLibraryLoadError()
-                JamesDspRemoteEngine.PluginState.Unsupported -> {
-                    prefsApp.set(R.string.key_powered_on, false)
-                    showYesNoAlert(
-                        getString(R.string.version_mismatch_root),
-                        getString(R.string.version_mismatch_root_description)
-                    ) {
-                        if(it) {
-                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://zackptg5.com/android.php")))
-                        }
-                    }
-                }
-                else -> {}
-            }
-        }
-
-        /* Root: require battery optimizations turned off when legacy mode is disabled,
-           otherwise, the service will be block from launching from background */
-        if (isRoot() && !(application as MainApplication).isLegacyMode) {
-            requestIgnoreBatteryOptimizations()
-        }
-
-        // Root: request notification permission on Android 13 because the onboarding is not used for root
-        if (isRoot() && SdkCheck.isTiramisu) {
-            runtimePermissionLauncher = registerForActivityResult(
-                ActivityResultContracts.RequestMultiplePermissions()
-            ) { isGranted ->
-                if (isGranted.all { it.value })
-                    Timber.d("All requested runtime permissions granted")
-            }
-            runtimePermissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
-        }
-
         // Load initial preference states
         val initialPrefList = arrayOf(R.string.key_appearance_nav_hide, R.string.key_powered_on)
         for (pref in initialPrefList)
@@ -371,23 +302,7 @@ class MainActivity : BaseActivity() {
 
         sendLocalBroadcast(Intent(Constants.ACTION_PREFERENCES_UPDATED))
 
-        if(isRoot() && app.isEnhancedProcessing) {
-            if(!hasDumpPermission()) {
-                Timber.e("Dump permission for enhanced processing lost")
-                toast(getString(R.string.enhanced_processing_missing_perm))
-                prefsApp.set(R.string.key_audioformat_enhanced_processing, false)
-            }
-            else {
-                Timber.d("Launching service due to enhanced processing")
-                RootAudioProcessorService.startServiceEnhanced(this)
-            }
-        }
-
         showAndroid15Alert()
-
-        dspFragment.setUpdateCardOnClick { updateManager.installUpdate(this) }
-        dspFragment.setUpdateCardOnCloseClick(::dismissUpdate)
-        checkForUpdates()
 
         // Handle potential incoming file intent
         if(intent?.action == Intent.ACTION_VIEW) {
@@ -500,77 +415,6 @@ class MainActivity : BaseActivity() {
             .show()
     }
 
-    private fun checkForUpdates() {
-        if(!isRoot() ||
-            prefsVar.get<Long>(R.string.key_update_check_timeout) > (System.currentTimeMillis() / 1000L)) {
-            Timber.d("Update check rejected due to flavor or timeout")
-            return
-        }
-
-        CoroutineScope(Dispatchers.Default).launch {
-            updateManager.isUpdateAvailable().collect {
-                when(it) {
-                    is Result.Error -> {
-                        Timber.e("Update check failed")
-                        Timber.d(it.exception)
-                        // Set timeout to +30min
-                        prefsVar.set(R.string.key_update_check_timeout, (System.currentTimeMillis() / 1000L) + 1800L)
-                        false
-                    }
-                    is Result.Success -> {
-                        Timber.d("Is update available? ${it.data}")
-                        if(!it.data) {
-                            // Set timeout to +4h
-                            prefsVar.set(R.string.key_update_check_timeout, (System.currentTimeMillis() / 1000L) + 14400L)
-                        }
-                        it.data
-                    }
-                    else -> false
-                }.let {
-                    withContext(Dispatchers.Main) {
-                        val info = updateManager.getUpdateVersionInfo()
-                        val skipUpdate = info?.second == prefsVar.get<Int>(R.string.key_update_check_skip)
-                        Timber.d("Should skip update ${info?.second}?: $skipUpdate")
-                        if(skipUpdate) {
-                            // Set timeout to +4h
-                            prefsVar.set(R.string.key_update_check_timeout, (System.currentTimeMillis() / 1000L) + 14400L)
-                        }
-                        dspFragment.setUpdateCardTitle(getString(R.string.self_update_notice, info?.first ?: "..."))
-                        dspFragment.setUpdateCardVisible(it && !skipUpdate)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun dismissUpdate() {
-        if(!isRoot())
-            return
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle(getString(R.string.actions))
-            .setItems(R.array.update_dismiss_dialog) { dialogInterface, i ->
-                when(i) {
-                    0 -> updateManager.installUpdate(this)
-                    1 -> {
-                        prefsVar.set(R.string.key_update_check_skip, updateManager.getUpdateVersionInfo()?.second ?: 0)
-                        dspFragment.setUpdateCardVisible(false)
-                    }
-                    2 -> {
-                        prefsVar.set(
-                            R.string.key_update_check_timeout,
-                            (System.currentTimeMillis() / 1000L) + 43200L /* +12h snooze */
-                        )
-                        dspFragment.setUpdateCardVisible(false)
-                    }
-                }
-                dialogInterface.dismiss()
-            }
-            .setNegativeButton(getString(android.R.string.cancel)){ _, _ -> }
-            .create()
-            .show()
-    }
-
     private fun showLibraryLoadError() {
         if(DEBUG_IGNORE_MISSING_LIBRARY)
             return
@@ -595,11 +439,6 @@ class MainActivity : BaseActivity() {
                     if (!ret)
                         requestCapturePermission()
                 }
-            }
-        }
-        else if (isRoot()) {
-            Intent(this, RootAudioProcessorService::class.java).also { intent ->
-                bindService(intent, processorServiceConnection, 0)
             }
         }
     }

@@ -6,9 +6,7 @@ import android.content.Intent
 import android.provider.Settings
 import me.timschneeberger.rootlessjamesdsp.R
 import me.timschneeberger.rootlessjamesdsp.activity.EngineLauncherActivity
-import me.timschneeberger.rootlessjamesdsp.service.RootAudioProcessorService
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.PermissionExtensions.hasProjectMediaAppOp
-import me.timschneeberger.rootlessjamesdsp.utils.isRoot
 import me.timschneeberger.rootlessjamesdsp.utils.isRootless
 import me.timschneeberger.rootlessjamesdsp.utils.notifications.ServiceNotificationHelper
 import me.timschneeberger.rootlessjamesdsp.utils.preferences.Preferences
@@ -41,27 +39,6 @@ class BootCompletedReceiver : BroadcastReceiver(), KoinComponent {
             }
 
             ServiceNotificationHelper.pushPermissionPromptNotification(context)
-        }
-        else if(isRoot()) {
-            // Root version: if enhanced processing mode is on, we need to start the service manually
-            if(preferences.get<Boolean>(R.string.key_audioformat_enhanced_processing) &&
-                !preferences.get<Boolean>(R.string.key_audioformat_processing)) {
-
-                /*
-                    FIXME: When targetting Android 15+, we are not allowed to start a
-                           media_playback/media_projection foreground service from a BOOT_COMPLETED receiver.
-
-                           Possible solutions:
-                            - Also use EngineLauncherActivity for this.
-                              Downside: requires SYSTEM_ALERT_WINDOW permission for the root build
-                            - Better: Use the special use FGS type instead of media_playback for the root service.
-
-                           Ref: https://developer.android.com/about/versions/15/behavior-changes-15#fgs-sysalert
-                 */
-                RootAudioProcessorService.startServiceEnhanced(context)
-            }
-            else if(preferences.get<Boolean>(R.string.key_audioformat_processing))
-                RootAudioProcessorService.updateLegacyMode(context, true)
         }
     }
 }

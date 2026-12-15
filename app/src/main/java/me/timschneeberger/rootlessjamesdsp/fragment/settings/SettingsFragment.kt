@@ -16,11 +16,8 @@ class SettingsFragment : SettingsBaseFragment() {
         setPreferencesFromResource(R.xml.app_preferences, rootKey)
 
         processing?.summary = getString(
-            when {
-                isRootless() -> R.string.audio_format_summary
-                isPlugin() -> R.string.audio_format_summary_plugin
-                else -> R.string.audio_format_summary_root
-            }
+            if (isPlugin()) R.string.audio_format_summary_plugin
+            else R.string.audio_format_summary
         )
         troubleshooting?.isVisible = isRootless()
     }

@@ -24,8 +24,6 @@ class DspFragment : Fragment() {
     private val prefsVar: Preferences.Var by inject()
 
     private lateinit var binding: FragmentDspBinding
-    private var updateNoticeOnClick: (() -> Unit)? = null
-    private var updateNoticeOnCloseClick: (() -> Unit)? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -40,19 +38,11 @@ class DspFragment : Fragment() {
             hideTranslationNotice()
         }
 
-        binding.updateNotice.setOnCloseClickListener {
-            updateNoticeOnCloseClick?.invoke()
-        }
-        binding.updateNotice.setOnRootClickListener {
-            updateNoticeOnClick?.invoke()
-        }
-
         // Should show notice?
         Timber.e(Locale.getDefault().language.toString())
         binding.translationNotice.isVisible =
            prefsVar.get<Long>(R.string.key_snooze_translation_notice) < (System.currentTimeMillis() / 1000L) &&
                     !Locale.getDefault().language.equals("en")
-        binding.updateNotice.isVisible = false
 
         val transition = LayoutTransition()
         transition.enableTransitionType(LayoutTransition.CHANGING)
@@ -76,22 +66,6 @@ class DspFragment : Fragment() {
         binding.translationNotice.isVisible = false
         // Set timer +1y
         prefsVar.set<Long>(R.string.key_snooze_translation_notice, (System.currentTimeMillis() / 1000L) + 31536000L)
-    }
-
-    fun setUpdateCardVisible(visible: Boolean) {
-        binding.updateNotice.isVisible = visible
-    }
-
-    fun setUpdateCardTitle(title: String) {
-        binding.updateNotice.titleText = title
-    }
-
-    fun setUpdateCardOnClick(onClick: () -> Unit) {
-        updateNoticeOnClick = onClick
-    }
-
-    fun setUpdateCardOnCloseClick(onClick: () -> Unit) {
-        updateNoticeOnCloseClick = onClick
     }
 
     fun restartFragment(id: Int, newFragment: Fragment) {

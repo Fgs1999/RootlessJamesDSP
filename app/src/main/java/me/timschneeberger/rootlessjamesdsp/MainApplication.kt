@@ -23,16 +23,12 @@ import fr.bipi.tressence.file.FileLoggerTree
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import me.timschneeberger.rootlessjamesdsp.flavor.CrashlyticsImpl
-import me.timschneeberger.rootlessjamesdsp.flavor.UpdateManager
 import me.timschneeberger.rootlessjamesdsp.model.preference.ThemeMode
 import me.timschneeberger.rootlessjamesdsp.model.room.AppBlocklistDatabase
 import me.timschneeberger.rootlessjamesdsp.model.room.AppBlocklistRepository
-import me.timschneeberger.rootlessjamesdsp.service.RootAudioProcessorService
 import me.timschneeberger.rootlessjamesdsp.session.dump.DumpManager
-import me.timschneeberger.rootlessjamesdsp.session.root.RootSessionDatabase
 import me.timschneeberger.rootlessjamesdsp.utils.Constants
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.ContextExtensions.registerLocalReceiver
-import me.timschneeberger.rootlessjamesdsp.utils.isRoot
 import me.timschneeberger.rootlessjamesdsp.utils.isRootless
 import me.timschneeberger.rootlessjamesdsp.utils.notifications.Notifications
 import me.timschneeberger.rootlessjamesdsp.utils.preferences.Preferences
@@ -60,13 +56,6 @@ open class MainApplication : Application(), SharedPreferences.OnSharedPreference
     }
 
     private val prefs: Preferences.App by inject()
-
-    val rootSessionDatabase by lazy { RootSessionDatabase(this) }
-    val isLegacyMode
-        get() = prefs.get<Boolean>(R.string.key_audioformat_processing)
-    val isEnhancedProcessing
-        get() = !isLegacyMode &&
-                prefs.get<Boolean>(R.string.key_audioformat_enhanced_processing)
 
     private val applicationScope = CoroutineScope(SupervisorJob())
     private val blockedAppDatabase by lazy { AppBlocklistDatabase.getDatabase(this, applicationScope) }
@@ -138,7 +127,6 @@ open class MainApplication : Application(), SharedPreferences.OnSharedPreference
         Notifications.createChannels(this)
 
         val appModule = module {
-            single { UpdateManager(androidContext()) }
             single { DumpManager(androidContext()) }
             single { Preferences(androidContext()).App() }
             single { Preferences(androidContext()).Var() }
@@ -197,18 +185,6 @@ open class MainApplication : Application(), SharedPreferences.OnSharedPreference
             addAction(Constants.ACTION_DISCARD_AUTHORIZATION)
         })
 
-        try {
-            if (isRoot() && isLegacyMode)
-                RootAudioProcessorService.updateLegacyMode(applicationContext, true)
-        }
-        catch(ex: Exception) {
-            /* Throws ForegroundServiceStartNotAllowedException on Android 13 if
-             * the service cannot be started from this point and battery optimizations were not
-             * disabled. BootCompletedReceiver handles auto-start after boot.
-             */
-            Timber.e("Failed to launch service in legacy mode on startup")
-            Timber.i(ex)
-        }
         super.onCreate()
     }
 

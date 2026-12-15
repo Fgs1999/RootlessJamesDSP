@@ -25,10 +25,7 @@ import me.timschneeberger.rootlessjamesdsp.BuildConfig
 import me.timschneeberger.rootlessjamesdsp.R
 import me.timschneeberger.rootlessjamesdsp.activity.MainActivity
 import me.timschneeberger.rootlessjamesdsp.activity.OnboardingActivity.Companion.EXTRA_ROOTLESS_REDO_ADB_SETUP
-import me.timschneeberger.rootlessjamesdsp.activity.OnboardingActivity.Companion.EXTRA_ROOT_SETUP_DUMP_PERM
 import me.timschneeberger.rootlessjamesdsp.databinding.OnboardingFragmentBinding
-import me.timschneeberger.rootlessjamesdsp.flavor.RootShellImpl
-import me.timschneeberger.rootlessjamesdsp.service.RootAudioProcessorService
 import me.timschneeberger.rootlessjamesdsp.utils.SdkCheck
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.ContextExtensions.isPackageInstalled
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.ContextExtensions.launchApp
@@ -75,7 +72,6 @@ class OnboardingFragment : Fragment() {
     private lateinit var nextButton: Button
     private lateinit var runtimePermissionLauncher: ActivityResultLauncher<Array<String>>
 
-    private var useRoot: Boolean = false
     private var redoAdbSetup: Boolean = false
     private var shizukuAlive = false
 
@@ -120,7 +116,6 @@ class OnboardingFragment : Fragment() {
         viewGroup: ViewGroup?,
         bundle: Bundle?
     ): View {
-        useRoot = requireActivity().intent.getBooleanExtra(EXTRA_ROOT_SETUP_DUMP_PERM, false)
         redoAdbSetup = requireActivity().intent.getBooleanExtra(EXTRA_ROOTLESS_REDO_ADB_SETUP, false)
         binding = OnboardingFragmentBinding.inflate(layoutInflater, viewGroup, false)
         return binding.root
@@ -134,7 +129,7 @@ class OnboardingFragment : Fragment() {
         backButton.setOnClickListener { changePage(false) }
         nextButton.setOnClickListener { changePage(true) }
 
-        if(useRoot || redoAdbSetup) {
+        if(redoAdbSetup) {
             pageMap.remove(PAGE_RUNTIME_PERMISSIONS)
             pageMap.remove(PAGE_READY)
             goToPage(PAGE_METHOD_SELECT)
@@ -142,19 +137,8 @@ class OnboardingFragment : Fragment() {
 
         // Method selection page
         val methodPage = binding.methodSelect
-        methodPage.methodsRootCard.isVisible = useRoot
-        methodPage.methodsShizukuBody.text = getString(
-            if(useRoot)
-                R.string.onboarding_methods_root_shizuku
-            else
-                R.string.onboarding_methods_rootless_shizuku
-        )
-        methodPage.methodsAdbBody.text = getString(
-            if(useRoot)
-                R.string.onboarding_methods_root_adb
-            else
-                R.string.onboarding_methods_rootless_adb
-        )
+        methodPage.methodsShizukuBody.text = getString(R.string.onboarding_methods_rootless_shizuku)
+        methodPage.methodsAdbBody.text = getString(R.string.onboarding_methods_rootless_adb)
 
         if(!SdkCheck.isQ) {
             methodPage.methodsShizukuCard.isEnabled = false
@@ -165,36 +149,13 @@ class OnboardingFragment : Fragment() {
             methodPage.methodsShizukuTitle.text = "${getString(R.string.onboarding_methods_shizuku_title)} (${getString(R.string.onboarding_methods_unsupported_append)})"
         }
 
-        if(!useRoot && SdkCheck.isQ) {
+        if(SdkCheck.isQ) {
             // Highlight Shizuku card as preferred option
             methodPage.methodsShizukuCard.setCardBackgroundColor(
                 requireContext().resolveColorAttribute(com.google.android.material.R.attr.colorSecondaryContainer)
             )
         }
 
-        methodPage.methodsRootCard.setOnClickListener {
-            RootShellImpl.getShell(object : RootShellImpl.OnShellAttachedCallback {
-                override fun onShellAttached(isRoot: Boolean) {
-                    Timber.d("onShellAttached: isRoot=$isRoot")
-                    if(!isRoot) {
-                        context?.showAlert(
-                            R.string.onboarding_root_shell_fail_title,
-                            R.string.onboarding_root_shell_fail
-                        )
-                        return
-                    }
-                    val success = RootShellImpl.cmd("pm grant ${BuildConfig.APPLICATION_ID} android.permission.DUMP\n")
-                    if(!success && context?.hasDumpPermission() != true) {
-                        context?.showAlert(
-                            R.string.onboarding_root_shell_fail_title,
-                            R.string.onboarding_root_shell_fail_unknown
-                        )
-                        return
-                    }
-                    finishSetup()
-                }
-            })
-        }
         methodPage.methodsShizukuCard.setOnClickListener {
             selectedSetupMethod = SetupMethods.Shizuku
             changePage(true)
@@ -352,17 +313,7 @@ class OnboardingFragment : Fragment() {
         activity?.finish()
 
         // Mark setup as done
-        if(!useRoot) {
-            prefsVar.set(R.string.key_first_boot, false)
-        }
-        // Root: enable enhanced processing
-        else {
-            prefsApp.set(R.string.key_audioformat_enhanced_processing, true, async = false)
-            context?.let {
-                RootAudioProcessorService.startServiceEnhanced(it)
-                it.toast(R.string.onboarding_root_enhanced_processing_setup_success)
-            }
-        }
+        prefsVar.set(R.string.key_first_boot, false)
     }
 
     private fun goToPage(number: Int)
@@ -435,8 +386,8 @@ class OnboardingFragment : Fragment() {
             return
         }
 
-        // Root setup or rootless re-setup; cut-off first two pages
-        if((redoAdbSetup || useRoot) && !forward && (currentPage - 1) <= PAGE_LIMITATIONS) {
+        // Rootless re-setup; cut-off first two pages
+        if(redoAdbSetup && !forward && (currentPage - 1) <= PAGE_LIMITATIONS) {
             requireActivity().finish()
             return
         }

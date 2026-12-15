@@ -7,10 +7,8 @@ import android.os.Bundle
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.getSystemService
-import me.timschneeberger.rootlessjamesdsp.service.RootAudioProcessorService
 import me.timschneeberger.rootlessjamesdsp.service.RootlessAudioProcessorService
 import me.timschneeberger.rootlessjamesdsp.utils.SdkCheck
-import me.timschneeberger.rootlessjamesdsp.utils.isRoot
 import me.timschneeberger.rootlessjamesdsp.utils.sdkAbove
 import timber.log.Timber
 
@@ -24,13 +22,6 @@ class EngineLauncherActivity : BaseActivity() {
     override val disableAppTheme: Boolean = true
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        if (isRoot()) {
-            // Root
-            RootAudioProcessorService.startServiceEnhanced(this)
-            finish()
-            return
-        }
 
         sdkAbove(Build.VERSION_CODES.Q) {
             // If projection token available, start immediately

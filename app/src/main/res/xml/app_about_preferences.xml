@@ -39,13 +39,6 @@
     </Preference>
 
     <Preference
-        android:key="@string/key_credits_check_update"
-        android:title="@string/credits_project_check_update"
-        android:summary="@string/credits_project_check_update_summary"
-        android:icon="@drawable/ic_twotone_download_24">
-    </Preference>
-
-    <Preference
         android:title="@string/credits_project_translate"
         android:summary="@string/credits_project_translate_summary"
         android:icon="@drawable/ic_twotone_translate_24dp">

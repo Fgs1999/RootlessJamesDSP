@@ -183,14 +183,6 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
-        <!-- Root only: FGS service permission is granted in root/AndroidManifest.xml -->
-        <service
-            android:name=".service.RootAudioProcessorService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback"
-            tools:ignore="ForegroundServicePermission" />
-
         <service
             android:name=".service.NotificationListenerService"
             android:exported="true"

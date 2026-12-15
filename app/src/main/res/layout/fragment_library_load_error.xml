@@ -47,16 +47,5 @@
                 app:bodyText="@string/load_fail_arch_card"
                 app:cardMargin="8dp"/>
 
-            <me.timschneeberger.rootlessjamesdsp.view.Card
-                android:id="@+id/rootlessNotice"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:clickable="true"
-                android:focusable="true"
-                app:titleText="@string/load_fail_rootless_card_title"
-                app:bodyText="@string/load_fail_rootless_card"
-                app:cardMargin="8dp"
-                android:layout_marginBottom="48dp" />
-
         </LinearLayout>
 </androidx.core.widget.NestedScrollView>
