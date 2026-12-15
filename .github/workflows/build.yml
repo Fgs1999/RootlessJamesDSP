@@ -22,8 +22,12 @@ jobs:
     runs-on: ubuntu-latest
 
     strategy:
+      fail-fast: false
       matrix:
         flavor: [Rootless, Root]
+
+    env:
+      SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
         
     steps:
       - id: flavor
@@ -79,6 +83,7 @@ jobs:
           echo "VERSION_TAG=${GITHUB_REF/refs\/tags\//}" >> $GITHUB_ENV
        
       - name: Sign APKs
+        if: env.SIGNING_KEYSTORE != ''
         uses: ilharp/sign-android-release@v2
         with:
           buildToolsVersion: 35.0.0
@@ -87,6 +92,17 @@ jobs:
           keyAlias: ${{ secrets.KEY_ALIAS }}
           keyStorePassword: ${{ secrets.KEYSTORE_PASSWORD }}
           keyPassword: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Mark APKs as signed (debug key)
+        if: env.SIGNING_KEYSTORE == ''
+        run: |
+          set -e
+          DIR="app/build/outputs/apk/${{ steps.flavor.outputs.lowercase }}Full/${{ env.BUILD_TYPE }}"
+          ls -l "$DIR"
+          for f in "$DIR"/*.apk; do
+            case "$f" in *-signed.apk) continue ;; esac
+            cp "$f" "${f%.apk}-signed.apk"
+          done
 
       - name: Rename build artifacts
         run: |
