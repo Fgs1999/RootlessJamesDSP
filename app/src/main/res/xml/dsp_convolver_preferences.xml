@@ -49,7 +49,7 @@
             android:defaultValue="1.0"
             app:minValue="0.0"
             app:maxValue="1.0"
-            app:seekBarIncrement="0.01"
+            app:seekBarStep="0.01"
             app:showSeekBarValue="true"
             app:precision="2"
             app:iconSpaceReserved="false"/>
@@ -59,7 +59,7 @@
             android:defaultValue="0.0"
             app:minValue="-24.0"
             app:maxValue="24.0"
-            app:seekBarIncrement="0.5"
+            app:seekBarStep="0.5"
             app:showSeekBarValue="true"
             app:precision="1"
             app:iconSpaceReserved="false"/>

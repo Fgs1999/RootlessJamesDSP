@@ -113,7 +113,9 @@ class MaterialSeekbarPreference : Preference {
         // mMax = a.getInt(...) and setMin(...).
         mMin = a.getFloat(R.styleable.MaterialSeekbarPreference_minValue, 0f)
         setMax(a.getFloat(R.styleable.MaterialSeekbarPreference_maxValue, 100f))
-        setSeekBarIncrement(a.getFloat(R.styleable.MaterialSeekbarPreference_seekBarIncrement, 0f))
+        val inc = a.getFloat(R.styleable.MaterialSeekbarPreference_seekBarIncrement, 0f)
+        val step = a.getFloat(R.styleable.MaterialSeekbarPreference_seekBarStep, 0f)
+        setSeekBarIncrement(if (step > 0f) step else inc)
         mShowSeekBarValue = a.getBoolean(R.styleable.MaterialSeekbarPreference_showSeekBarValue, false)
         mUpdatesContinuously = a.getBoolean(
             R.styleable.MaterialSeekbarPreference_updatesContinuously,
