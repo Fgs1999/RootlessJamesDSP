@@ -2,7 +2,6 @@ package me.timschneeberger.rootlessjamesdsp.fragment
 
 import android.animation.LayoutTransition
 import android.content.Intent
-import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -21,23 +20,12 @@ import org.koin.android.ext.android.inject
 import timber.log.Timber
 import java.util.Locale
 
-class DspFragment : Fragment(), SharedPreferences.OnSharedPreferenceChangeListener {
-    private val prefsApp: Preferences.App by inject()
+class DspFragment : Fragment() {
     private val prefsVar: Preferences.Var by inject()
 
     private lateinit var binding: FragmentDspBinding
     private var updateNoticeOnClick: (() -> Unit)? = null
     private var updateNoticeOnCloseClick: (() -> Unit)? = null
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        prefsApp.registerOnSharedPreferenceChangeListener(this)
-        super.onCreate(savedInstanceState)
-    }
-
-    override fun onDestroy() {
-        prefsApp.unregisterOnSharedPreferenceChangeListener(this)
-        super.onDestroy()
-    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -71,35 +59,6 @@ class DspFragment : Fragment(), SharedPreferences.OnSharedPreferenceChangeListen
         binding.cardContainer.layoutTransition = transition
 
         childFragmentManager.beginTransaction()
-            .replace(R.id.card_device_profiles, DeviceProfilesCardFragment.newInstance())
-            .replace(
-                R.id.card_output_control, PreferenceGroupFragment.newInstance(Constants.PREF_OUTPUT,
-                    R.xml.dsp_output_control_preferences
-                ))
-            .replace(
-                R.id.card_compressor, PreferenceGroupFragment.newInstance(Constants.PREF_COMPANDER,
-                    R.xml.dsp_compander_preferences
-                ))
-            .replace(
-                R.id.card_bass, PreferenceGroupFragment.newInstance(Constants.PREF_BASS,
-                    R.xml.dsp_bass_preferences
-                ))
-            .replace(
-                R.id.card_eq, PreferenceGroupFragment.newInstance(Constants.PREF_EQ,
-                    R.xml.dsp_equalizer_preferences
-                ))
-            .replace(
-                R.id.card_peq, PreferenceGroupFragment.newInstance(Constants.PREF_PEQ,
-                    R.xml.dsp_parametriceq_preferences
-                ))
-            .replace(
-                R.id.card_geq, PreferenceGroupFragment.newInstance(Constants.PREF_GEQ,
-                    R.xml.dsp_graphiceq_preferences
-                ))
-            .replace(
-                R.id.card_ddc, PreferenceGroupFragment.newInstance(Constants.PREF_DDC,
-                    R.xml.dsp_ddc_preferences
-                ))
             .replace(
                 R.id.card_convolver, PreferenceGroupFragment.newInstance(Constants.PREF_CONVOLVER,
                     R.xml.dsp_convolver_preferences
@@ -108,39 +67,9 @@ class DspFragment : Fragment(), SharedPreferences.OnSharedPreferenceChangeListen
                 R.id.card_liveprog, PreferenceGroupFragment.newInstance(Constants.PREF_LIVEPROG,
                     R.xml.dsp_liveprog_preferences
                 ))
-            .replace(
-                R.id.card_tube, PreferenceGroupFragment.newInstance(Constants.PREF_TUBE,
-                    R.xml.dsp_tube_preferences
-                ))
-            .replace(
-                R.id.card_stereowide, PreferenceGroupFragment.newInstance(Constants.PREF_STEREOWIDE,
-                    R.xml.dsp_stereowide_preferences
-                ))
-            .replace(
-                R.id.card_crossfeed, PreferenceGroupFragment.newInstance(Constants.PREF_CROSSFEED,
-                    R.xml.dsp_crossfeed_preferences
-                ))
-            .replace(
-                R.id.card_reverb, PreferenceGroupFragment.newInstance(Constants.PREF_REVERB,
-                    R.xml.dsp_reverb_preferences
-                ))
             .commit()
 
-        // Load initial preferences
-        arrayOf(R.string.key_device_profiles_enable).forEach {
-            onSharedPreferenceChanged(null, getString(it))
-        }
-
         return binding.root
-    }
-
-    override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-        when(key) {
-            getString(R.string.key_device_profiles_enable) -> {
-                (binding.cardDeviceProfiles.parent as ViewGroup).isVisible =
-                    prefsApp.get<Boolean>(R.string.key_device_profiles_enable)
-            }
-        }
     }
 
     private fun hideTranslationNotice() {

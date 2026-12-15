@@ -31,8 +31,6 @@ import me.timschneeberger.rootlessjamesdsp.service.RootAudioProcessorService
 import me.timschneeberger.rootlessjamesdsp.session.dump.DumpManager
 import me.timschneeberger.rootlessjamesdsp.session.root.RootSessionDatabase
 import me.timschneeberger.rootlessjamesdsp.utils.Constants
-import me.timschneeberger.rootlessjamesdsp.utils.ProfileManager
-import me.timschneeberger.rootlessjamesdsp.utils.RoutingObserver
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.ContextExtensions.registerLocalReceiver
 import me.timschneeberger.rootlessjamesdsp.utils.isRoot
 import me.timschneeberger.rootlessjamesdsp.utils.isRootless
@@ -62,7 +60,6 @@ open class MainApplication : Application(), SharedPreferences.OnSharedPreference
     }
 
     private val prefs: Preferences.App by inject()
-    lateinit var profileManager: ProfileManager
 
     val rootSessionDatabase by lazy { RootSessionDatabase(this) }
     val isLegacyMode
@@ -141,7 +138,6 @@ open class MainApplication : Application(), SharedPreferences.OnSharedPreference
         Notifications.createChannels(this)
 
         val appModule = module {
-            single { RoutingObserver(androidContext()) }
             single { UpdateManager(androidContext()) }
             single { DumpManager(androidContext()) }
             single { Preferences(androidContext()).App() }
@@ -153,9 +149,6 @@ open class MainApplication : Application(), SharedPreferences.OnSharedPreference
             androidContext(this@MainApplication)
             modules(appModule)
         }
-
-        // Depends on Koin
-        profileManager = ProfileManager()
 
         if(!BuildConfig.FOSS_ONLY) {
             // Soft-disable crashlytics in debug mode by default on each launch

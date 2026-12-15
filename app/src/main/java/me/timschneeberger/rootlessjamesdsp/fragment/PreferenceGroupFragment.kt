@@ -17,14 +17,10 @@ import androidx.preference.PreferenceScreen
 import androidx.recyclerview.widget.RecyclerView
 import me.timschneeberger.rootlessjamesdsp.MainApplication
 import me.timschneeberger.rootlessjamesdsp.R
-import me.timschneeberger.rootlessjamesdsp.activity.GraphicEqualizerActivity
 import me.timschneeberger.rootlessjamesdsp.activity.LiveprogEditorActivity
-import me.timschneeberger.rootlessjamesdsp.activity.ParametricEqualizerActivity
 import me.timschneeberger.rootlessjamesdsp.activity.LiveprogParamsActivity
 import me.timschneeberger.rootlessjamesdsp.adapter.RoundedRipplePreferenceGroupAdapter
 import me.timschneeberger.rootlessjamesdsp.liveprog.EelParser
-import me.timschneeberger.rootlessjamesdsp.preference.CompanderPreference
-import me.timschneeberger.rootlessjamesdsp.preference.EqualizerPreference
 import me.timschneeberger.rootlessjamesdsp.preference.FileLibraryPreference
 import me.timschneeberger.rootlessjamesdsp.preference.MaterialSeekbarPreference
 import me.timschneeberger.rootlessjamesdsp.preference.SwitchPreferenceGroup
@@ -101,36 +97,6 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
 
         when(args.getInt(BUNDLE_XML_RES)) {
             R.xml.dsp_convolver_preferences -> setupConvolverSampleRateFiles()
-            R.xml.dsp_compander_preferences -> {
-                findPreference<MaterialSeekbarPreference>(getString(R.string.key_compander_granularity))?.valueLabelOverride =
-                    fun(it: Float): String {
-                        return when(it.roundToInt()) {
-                            0 -> getString(R.string.compander_granularity_very_low)
-                            1 -> getString(R.string.compander_granularity_low)
-                            2 -> getString(R.string.compander_granularity_medium)
-                            3 -> getString(R.string.compander_granularity_high)
-                            4 -> getString(R.string.compander_granularity_extreme)
-                            else -> it.roundToInt().toString()
-                        }
-                    }
-            }
-            R.xml.dsp_stereowide_preferences -> {
-                findPreference<MaterialSeekbarPreference>(getString(R.string.key_stereowide_mode))?.valueLabelOverride =
-                    fun(it: Float): String {
-                        return if (it in 49.0..51.0)
-                            getString(R.string.stereowide_level_none)
-                        else if(it >= 60)
-                            getString(R.string.stereowide_level_very_wide)
-                        else if(it >= 51)
-                            getString(R.string.stereowide_level_wide)
-                        else if(it <= 40)
-                            getString(R.string.stereowide_level_very_narrow)
-                        else if(it <= 49)
-                            getString(R.string.stereowide_level_narrow)
-                        else
-                            it.toString()
-                    }
-            }
             R.xml.dsp_liveprog_preferences -> {
                 val liveprogParams = findPreference<Preference>(getString(R.string.key_liveprog_params))
                 val liveprogEdit = findPreference<Preference>(getString(R.string.key_liveprog_edit))
@@ -194,20 +160,6 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
                 liveprogEdit?.setOnPreferenceClickListener {
                     val intent = Intent(requireContext(), LiveprogEditorActivity::class.java)
                     intent.putExtra(LiveprogEditorActivity.EXTRA_TARGET_FILE, FileLibraryPreference.createFullPathNullCompat(requireContext(), liveprogFile?.value))
-                    startActivity(intent)
-                    true
-                }
-            }
-            R.xml.dsp_graphiceq_preferences -> {
-                findPreference<Preference>(getString(R.string.key_geq_nodes))?.setOnPreferenceClickListener {
-                    val intent = Intent(requireContext(), GraphicEqualizerActivity::class.java)
-                    startActivity(intent)
-                    true
-                }
-            }
-            R.xml.dsp_parametriceq_preferences -> {
-                findPreference<Preference>(getString(R.string.key_peq_bands))?.setOnPreferenceClickListener {
-                    val intent = Intent(requireContext(), ParametricEqualizerActivity::class.java)
                     startActivity(intent)
                     true
                 }
@@ -370,16 +322,6 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
     @Suppress("DEPRECATION")
     override fun onDisplayPreferenceDialog(preference: Preference) {
         when (preference) {
-            is EqualizerPreference -> {
-                val dialogFragment = EqualizerDialogFragment.newInstance(preference.key)
-                dialogFragment.setTargetFragment(this, 0)
-                dialogFragment.show(parentFragmentManager, null)
-            }
-            is CompanderPreference -> {
-                val dialogFragment = CompanderDialogFragment.newInstance(preference.key)
-                dialogFragment.setTargetFragment(this, 0)
-                dialogFragment.show(parentFragmentManager, null)
-            }
             is FileLibraryPreference -> {
                 val dialogFragment = FileLibraryDialogFragment.newInstance(preference.key)
                 dialogFragment.setTargetFragment(this, 0)
