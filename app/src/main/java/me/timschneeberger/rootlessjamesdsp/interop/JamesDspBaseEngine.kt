@@ -121,6 +121,8 @@ abstract class JamesDspBaseEngine(val context: Context, val callbacks: JamesDspW
             val convolverSampleRateFiles = cache.get(R.string.key_convolver_sample_rate_files, "")
             val convolverAdvImp = cache.get(R.string.key_convolver_adv_imp, Constants.DEFAULT_CONVOLVER_ADVIMP)
             val convolverMode = cache.get(R.string.key_convolver_mode, "0").toInt()
+            val convolverWetMix = cache.get(R.string.key_convolver_wet_mix, 1f)
+            val convolverWetGain = cache.get(R.string.key_convolver_wet_gain, 0f)
 
             val targets = cache.changedNamespaces.toTypedArray() + (forceUpdateNamespaces ?: arrayOf())
             targets.forEach {
@@ -148,7 +150,8 @@ abstract class JamesDspBaseEngine(val context: Context, val callbacks: JamesDspW
                         val selectedFile = mappedFile.takeIf {
                             File(FileLibraryPreference.createFullPathCompat(context, it)).isFile
                         } ?: convolverFile
-                        setConvolver(convolverEnabled, selectedFile, convolverMode, convolverAdvImp)
+                        setConvolver(convolverEnabled, selectedFile, convolverMode, convolverAdvImp) and
+                        setConvolverWetControl(convolverWetMix, convolverWetGain)
                     }
                     else -> true
                 }
@@ -411,6 +414,8 @@ abstract class JamesDspBaseEngine(val context: Context, val callbacks: JamesDspW
     protected abstract fun setMultiEqualizerInternal(enable: Boolean, filterType: Int, interpolationMode: Int, bands: DoubleArray): Boolean
     protected abstract fun setCompanderInternal(enable: Boolean, timeConstant: Float, granularity: Int, tfTransforms: Int, bands: DoubleArray): Boolean
     protected abstract fun setVdcInternal(enable: Boolean, vdc: String): Boolean
+    protected abstract fun setConvolverWetControl(mix: Float, gainDb: Float): Boolean
+
     protected abstract fun setConvolverInternal(
         enable: Boolean,
         impulseResponse: FloatArray,

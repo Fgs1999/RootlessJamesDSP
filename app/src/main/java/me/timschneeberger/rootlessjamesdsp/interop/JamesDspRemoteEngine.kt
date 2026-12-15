@@ -215,6 +215,11 @@ class JamesDspRemoteEngine(
         return effect.setParameter(1212, enable.toShort()) == AudioEffect.SUCCESS
     }
 
+    override fun setConvolverWetControl(mix: Float, gainDb: Float): Boolean {
+        // Remote audio effect path does not expose wet/dry parameters yet.
+        return true
+    }
+
     override fun setConvolverInternal(
         enable: Boolean,
         impulseResponse: FloatArray,

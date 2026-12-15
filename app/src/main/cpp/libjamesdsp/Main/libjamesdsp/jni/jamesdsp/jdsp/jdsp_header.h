@@ -531,6 +531,8 @@ typedef struct dspsys
 	DDC vdcFl;
 	// Convolver
 	int convolverEnabled;
+	float convolverWetMix;
+	float convolverWetGain;
 	Convolver1D conv;
 	// Live programmable effect
 	int liveprogEnabled;
@@ -585,6 +587,8 @@ extern void jdsp_unlock(JamesDSPLib *jdsp);
 extern void JamesDSPFree(JamesDSPLib *jdsp);
 extern void JamesDSPInit(JamesDSPLib *jdsp, int blockSizeMax, float sample_rate);
 extern void JamesDSPSetPostGain(JamesDSPLib *jdsp, double pGaindB);
+extern void JamesDSPSetConvolverWetMix(JamesDSPLib *jdsp, float mix);
+extern void JamesDSPSetConvolverWetGain(JamesDSPLib *jdsp, float gainDb);
 extern int JamesDSPGetMutexStatus(JamesDSPLib *jdsp);
 extern void JamesDSPSetSampleRate(JamesDSPLib *jdsp, float new_sample_rate, int forceRefresh);
 extern int selectConvPartitions(JamesDSPLib *jdsp, unsigned int impulseLengthActual, unsigned int *seg2Len);

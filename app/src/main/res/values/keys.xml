@@ -122,6 +122,8 @@
     <string name="key_convolver_processing_rate" translatable="false">convolver_processing_rate</string>
     <string name="key_convolver_mode" translatable="false">convolver_mode</string>
     <string name="key_convolver_adv_imp" translatable="false">convolver_adv_imp</string>
+    <string name="key_convolver_wet_mix" translatable="false">convolver_wet_mix</string>
+    <string name="key_convolver_wet_gain" translatable="false">convolver_wet_gain</string>
 
     <string name="key_tube_enable" translatable="false">tube_enable</string>
     <string name="key_tube_drive" translatable="false">tube_drive</string>

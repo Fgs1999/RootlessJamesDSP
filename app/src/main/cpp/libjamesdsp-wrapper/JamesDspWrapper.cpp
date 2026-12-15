@@ -339,6 +339,22 @@ Java_me_timschneeberger_rootlessjamesdsp_interop_JamesDspWrapper_setPostGain(JNI
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
+Java_me_timschneeberger_rootlessjamesdsp_interop_JamesDspWrapper_setConvolverWetMix(JNIEnv *env, jobject obj, jlong self, jfloat mix)
+{
+    DECLARE_DSP_B
+    JamesDSPSetConvolverWetMix(dsp, mix);
+    return true;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_me_timschneeberger_rootlessjamesdsp_interop_JamesDspWrapper_setConvolverWetGain(JNIEnv *env, jobject obj, jlong self, jfloat gainDb)
+{
+    DECLARE_DSP_B
+    JamesDSPSetConvolverWetGain(dsp, gainDb);
+    return true;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
 Java_me_timschneeberger_rootlessjamesdsp_interop_JamesDspWrapper_setMultiEqualizer(JNIEnv *env, jobject obj, jlong self,
                                                                                    jboolean enable, jint filterType, jint interpolationMode,
                                                                                    jdoubleArray bands)

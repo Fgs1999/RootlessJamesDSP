@@ -326,9 +326,37 @@ void JamesDSPProcess(JamesDSPLib *jdsp, size_t n)
 		ArbitraryResponseEqualizerProcess(jdsp, n);
 	jdsp_lock(jdsp);
 	// Convolver
-	if (jdsp->convolverEnabled)
-		if (jdsp->conv.process)
-			jdsp->conv.process(jdsp, n);
+	{
+		float wetMix = jdsp->convolverWetMix;
+		float wetGain = jdsp->convolverWetGain;
+		int doMix = jdsp->convolverEnabled && (wetMix < 0.9999f || wetGain != 1.0f);
+		float *dry0 = NULL;
+		float *dry1 = NULL;
+		if (doMix)
+		{
+			dry0 = (float*)malloc(n * sizeof(float));
+			dry1 = (float*)malloc(n * sizeof(float));
+			if (dry0 && dry1)
+			{
+				memcpy(dry0, jdsp->tmpBuffer[0], n * sizeof(float));
+				memcpy(dry1, jdsp->tmpBuffer[1], n * sizeof(float));
+			}
+		}
+		if (jdsp->convolverEnabled)
+			if (jdsp->conv.process)
+				jdsp->conv.process(jdsp, n);
+		if (doMix && dry0 && dry1)
+		{
+			float dryGain = 1.0f - wetMix;
+			for (size_t i = 0; i < n; i++)
+			{
+				jdsp->tmpBuffer[0][i] = dry0[i] * dryGain + jdsp->tmpBuffer[0][i] * wetMix * wetGain;
+				jdsp->tmpBuffer[1][i] = dry1[i] * dryGain + jdsp->tmpBuffer[1][i] * wetMix * wetGain;
+			}
+		}
+		if (dry0) free(dry0);
+		if (dry1) free(dry1);
+	}
 	// Viper DDC
 	if (jdsp->ddcEnabled)
 		DDCProcess(jdsp, n);
@@ -385,9 +413,37 @@ void JamesDSPProcessCheckBenchmarkReady(JamesDSPLib *jdsp, size_t n)
 		ArbitraryResponseEqualizerProcess(jdsp, n);
 	jdsp_lock(jdsp);
 	// Convolver
-	if (jdsp->convolverEnabled)
-		if (jdsp->conv.process)
-			jdsp->conv.process(jdsp, n);
+	{
+		float wetMix = jdsp->convolverWetMix;
+		float wetGain = jdsp->convolverWetGain;
+		int doMix = jdsp->convolverEnabled && (wetMix < 0.9999f || wetGain != 1.0f);
+		float *dry0 = NULL;
+		float *dry1 = NULL;
+		if (doMix)
+		{
+			dry0 = (float*)malloc(n * sizeof(float));
+			dry1 = (float*)malloc(n * sizeof(float));
+			if (dry0 && dry1)
+			{
+				memcpy(dry0, jdsp->tmpBuffer[0], n * sizeof(float));
+				memcpy(dry1, jdsp->tmpBuffer[1], n * sizeof(float));
+			}
+		}
+		if (jdsp->convolverEnabled)
+			if (jdsp->conv.process)
+				jdsp->conv.process(jdsp, n);
+		if (doMix && dry0 && dry1)
+		{
+			float dryGain = 1.0f - wetMix;
+			for (size_t i = 0; i < n; i++)
+			{
+				jdsp->tmpBuffer[0][i] = dry0[i] * dryGain + jdsp->tmpBuffer[0][i] * wetMix * wetGain;
+				jdsp->tmpBuffer[1][i] = dry1[i] * dryGain + jdsp->tmpBuffer[1][i] * wetMix * wetGain;
+			}
+		}
+		if (dry0) free(dry0);
+		if (dry1) free(dry1);
+	}
 	// Viper DDC
 	if (jdsp->ddcEnabled)
 		DDCProcess(jdsp, n);
@@ -1122,6 +1178,8 @@ void JamesDSPInit(JamesDSPLib *jdsp, int n, float sample_rate)
 	CrossfeedConstructor(jdsp);
 	CrossfeedDisable(jdsp);
 	Convolver1DConstructor(jdsp);
+	jdsp->convolverWetMix = 1.0f;
+	jdsp->convolverWetGain = 1.0f;
 	ArbitraryResponseEqualizerConstructor(jdsp);
 	ArbitraryResponseEqualizerDisable(jdsp);
 	MultimodalEqualizerConstructor(jdsp);
@@ -1153,6 +1211,22 @@ void JamesDSPSetPostGain(JamesDSPLib *jdsp, double pGaindB)
 	if (pGaindB > 15.0f)
 		pGaindB = 15.0f;
 	jdsp->postGain = db2magf(pGaindB);
+}
+void JamesDSPSetConvolverWetMix(JamesDSPLib *jdsp, float mix)
+{
+	if (mix < 0.0f)
+		mix = 0.0f;
+	if (mix > 1.0f)
+		mix = 1.0f;
+	jdsp->convolverWetMix = mix;
+}
+void JamesDSPSetConvolverWetGain(JamesDSPLib *jdsp, float gainDb)
+{
+	if (gainDb < -24.0f)
+		gainDb = -24.0f;
+	if (gainDb > 24.0f)
+		gainDb = 24.0f;
+	jdsp->convolverWetGain = db2magf(gainDb);
 }
 int JamesDSPGetMutexStatus(JamesDSPLib *jdsp)
 {

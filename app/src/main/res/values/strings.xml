@@ -195,6 +195,8 @@
     <string name="convolver_sample_rate_disabled">Convolver disabled</string>
     <string name="convolver_sample_rate_no_file">No impulse response</string>
     <string name="convolver_advanced_editing">Advanced waveform editing</string>
+    <string name="convolver_wet_mix">Wet mix</string>
+    <string name="convolver_wet_gain">Wet gain (dB)</string>
     <string name="convolver_convolution_mode">Impulse response optimization</string>
     <string name="convolver_convolution_mode_original">Original</string>
     <string name="convolver_convolution_mode_shrink">Shrink</string>

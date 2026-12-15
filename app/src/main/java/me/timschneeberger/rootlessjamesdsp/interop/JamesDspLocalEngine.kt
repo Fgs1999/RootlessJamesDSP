@@ -155,6 +155,10 @@ class JamesDspLocalEngine(context: Context, callbacks: JamesDspWrapper.JamesDspC
         return JamesDspWrapper.setConvolver(handle, enable, impulseResponse, irChannels, irFrames)
     }
 
+    override fun setConvolverWetControl(mix: Float, gainDb: Float): Boolean {
+        return JamesDspWrapper.setConvolverWetMix(handle, mix) and JamesDspWrapper.setConvolverWetGain(handle, gainDb)
+    }
+
     override fun setGraphicEqInternal(enable: Boolean, bands: String): Boolean {
         return JamesDspWrapper.setGraphicEq(handle, enable, bands)
     }
