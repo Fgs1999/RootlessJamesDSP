@@ -1,6 +1,9 @@
 void NSEEL_HOSTSTUB_EnterMutex() { }
 void NSEEL_HOSTSTUB_LeaveMutex() { }
 #include "../jdsp_header.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
 void LiveProgConstructor(JamesDSPLib *jdsp)
 {
 	LiveProg *pg = &jdsp->eel;
@@ -95,55 +98,74 @@ const char* checkErrorCode(int errCode)
 }
 int LiveProgStringParser(JamesDSPLib *jdsp, char *eelCode)
 {
+	if (!eelCode) return 0;
 	jdsp_lock(jdsp);
-	long long strLen = (long long)strlen(eelCode);
-	const char *initSegment = strstr(eelCode, "@init");
-	if (!initSegment)
+	size_t strLen = strlen(eelCode);
+	const char *initRaw = strstr(eelCode, "@init");
+	if (!initRaw)
 	{
 		jdsp_unlock(jdsp);
 		return 0;
 	}
-	else
-		initSegment += 6;
-	const char *processSegment = strstr(eelCode, "@sample");
-	if (!processSegment)
+	const char *processRaw = strstr(eelCode, "@sample");
+	if (!processRaw)
 	{
 		jdsp_unlock(jdsp);
 		return -2;
 	}
-	else
-		processSegment += 8;
-	char *codeTextInit = (char*)malloc(strLen * sizeof(char));
-	char *codeTextProcess = (char*)malloc(strLen * sizeof(char));
-	memset(codeTextInit, 0, strLen * sizeof(char));
-	memset(codeTextProcess, 0, strLen * sizeof(char));
-	int errorMsg = 1;
-	if (initSegment && processSegment)
+	/* pointers just past the keywords (and one optional separator) */
+	const char *initSeg = initRaw + 5;
+	if (*initSeg == ' ' || *initSeg == '\t' || *initSeg == '\n' || *initSeg == '\r') initSeg++;
+	const char *processSeg = processRaw + 7;
+	if (*processSeg == ' ' || *processSeg == '\t' || *processSeg == '\n' || *processSeg == '\r') processSeg++;
+
+	if (strLen > (1 << 20)) strLen = (1 << 20);
+	char *codeTextInit = (char*)calloc(strLen + 1, 1);
+	char *codeTextProcess = (char*)calloc(strLen + 1, 1);
+	if (!codeTextInit || !codeTextProcess)
 	{
-		if (initSegment < processSegment)
-		{
-			long long cpyLen = processSegment - initSegment - (8 + 1);
-			if (cpyLen > 0)
-				strncpy(codeTextInit, initSegment, cpyLen);
-			if (processSegment - eelCode < strLen)
-			{
-				strcpy(codeTextProcess, processSegment);
-			}
-			errorMsg = LiveProgLoadCode(jdsp, codeTextInit, codeTextProcess);
-		}
-		else
-		{
-			strcpy(codeTextInit, initSegment);
-			long long cpyLen = initSegment - processSegment - (6 + 1);
-			if (cpyLen > 0)
-				strncpy(codeTextProcess, processSegment, cpyLen);
-			errorMsg = LiveProgLoadCode(jdsp, codeTextInit, codeTextProcess);
-		}
+		free(codeTextInit);
+		free(codeTextProcess);
+		jdsp_unlock(jdsp);
+		return -3;
+	}
+	int errorMsg = 1;
+	if (initRaw < processRaw)
+	{
+		/* @init before @sample */
+		size_t initLen = (size_t)(processRaw - initSeg);
+		if (initLen > strLen) initLen = strLen;
+		memcpy(codeTextInit, initSeg, initLen);
+		codeTextInit[initLen] = '\0';
+		size_t procLen = strlen(processSeg);
+		if (procLen > strLen) procLen = strLen;
+		memcpy(codeTextProcess, processSeg, procLen);
+		codeTextProcess[procLen] = '\0';
+		errorMsg = LiveProgLoadCode(jdsp, codeTextInit, codeTextProcess);
+	}
+	else
+	{
+		/* @sample before @init */
+		size_t procLen = (size_t)(initRaw - processSeg);
+		if (procLen > strLen) procLen = strLen;
+		memcpy(codeTextProcess, processSeg, procLen);
+		codeTextProcess[procLen] = '\0';
+		size_t initLen = strlen(initSeg);
+		if (initLen > strLen) initLen = strLen;
+		memcpy(codeTextInit, initSeg, initLen);
+		codeTextInit[initLen] = '\0';
+		errorMsg = LiveProgLoadCode(jdsp, codeTextInit, codeTextProcess);
 	}
 	free(codeTextInit);
 	free(codeTextProcess);
 	jdsp_unlock(jdsp);
 	return errorMsg;
+}
+static inline float lp_flush(float v)
+{
+	if (isnan(v) || isinf(v)) return 0.0f;
+	if (v > -1.17549435e-38f && v < 1.17549435e-38f) return 0.0f;
+	return v;
 }
 void LiveProgProcess(JamesDSPLib *jdsp, size_t n)
 {
@@ -154,17 +176,9 @@ void LiveProgProcess(JamesDSPLib *jdsp, size_t n)
 		{
 			*eel->input1 = jdsp->tmpBuffer[0][i];
 			*eel->input2 = jdsp->tmpBuffer[1][i];
-				NSEEL_code_execute(eel->codehandleProcess);
-			    // Prevent broken scripts (returning NaN or inf) causing permanent audio loss
-			    if(isinf((float)*eel->input1) || isnan((float)*eel->input1))
-				jdsp->tmpBuffer[0][i] = 0;
-			    else
-				jdsp->tmpBuffer[0][i] = (float)*eel->input1;
-		
-			    if(isinf((float)*eel->input2) || isnan((float)*eel->input2))
-				jdsp->tmpBuffer[1][i] = 0;
-			    else
-				jdsp->tmpBuffer[1][i] = (float)*eel->input2;
+			NSEEL_code_execute(eel->codehandleProcess);
+			jdsp->tmpBuffer[0][i] = lp_flush(*eel->input1);
+			jdsp->tmpBuffer[1][i] = lp_flush(*eel->input2);
 		}
 	}
 }

@@ -6,12 +6,14 @@ on:
       - "Unificación"
       - feat/jsfx-host-foundation
       - convolver
+      - EEL
   push:
     branches:
       - master
       - "Unificación"
       - feat/jsfx-host-foundation
       - convolver
+      - EEL
     tags:
       - v*
   workflow_dispatch:
