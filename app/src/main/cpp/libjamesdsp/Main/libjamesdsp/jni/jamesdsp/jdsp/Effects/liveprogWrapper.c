@@ -4,6 +4,7 @@ void NSEEL_HOSTSTUB_LeaveMutex() { }
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 void LiveProgConstructor(JamesDSPLib *jdsp)
 {
 	LiveProg *pg = &jdsp->eel;
@@ -209,6 +210,8 @@ void LiveProgProcess(JamesDSPLib *jdsp, size_t n)
 		if (dcR < 0.9f) dcR = 0.9f;
 		if (dcR > 0.9999f) dcR = 0.9999f;
 		int applyDc = (eel->dcBlockVar && *eel->dcBlockVar != 0.0f);
+		struct timespec tsStart;
+		clock_gettime(CLOCK_MONOTONIC, &tsStart);
 		for (size_t i = 0; i < n; i++)
 		{
 			*eel->input1 = jdsp->tmpBuffer[0][i];
@@ -227,8 +230,17 @@ void LiveProgProcess(JamesDSPLib *jdsp, size_t n)
 				eel->dcY1[1] = y1;
 				o1 = y1;
 			}
-			jdsp->tmpBuffer[0][i] = o0;
+				jdsp->tmpBuffer[0][i] = o0;
 			jdsp->tmpBuffer[1][i] = o1;
+		}
+		/* Watchdog: disable script if it took too long. */
+		struct timespec tsEnd;
+		clock_gettime(CLOCK_MONOTONIC, &tsEnd);
+		double elapsed = (tsEnd.tv_sec - tsStart.tv_sec) + (tsEnd.tv_nsec - tsStart.tv_nsec) / 1e9;
+		if (elapsed > 0.005)
+		{
+			eel->active = 0;
+			eel->compileSucessfully = 0;
 		}
 	}
 }
