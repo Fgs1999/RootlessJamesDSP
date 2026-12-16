@@ -1,5 +1,16 @@
-void NSEEL_HOSTSTUB_EnterMutex() { }
-void NSEEL_HOSTSTUB_LeaveMutex() { }
+#include <pthread.h>
+static pthread_mutex_t eel_host_mutex;
+static pthread_once_t eel_host_mutex_once = PTHREAD_ONCE_INIT;
+static void eel_host_mutex_init(void)
+{
+	pthread_mutexattr_t attr;
+	pthread_mutexattr_init(&attr);
+	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+	pthread_mutex_init(&eel_host_mutex, &attr);
+	pthread_mutexattr_destroy(&attr);
+}
+void NSEEL_HOSTSTUB_EnterMutex() { pthread_once(&eel_host_mutex_once, eel_host_mutex_init); pthread_mutex_lock(&eel_host_mutex); }
+void NSEEL_HOSTSTUB_LeaveMutex() { pthread_once(&eel_host_mutex_once, eel_host_mutex_init); pthread_mutex_unlock(&eel_host_mutex); }
 #include "../jdsp_header.h"
 #include <math.h>
 #include <stdlib.h>
