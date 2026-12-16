@@ -10,6 +10,7 @@ void LiveProgConstructor(JamesDSPLib *jdsp)
     pg->active = 1;
 	pg->compileSucessfully = 0;
 	pg->codehandleInit = 0;
+	pg->codehandleBlock = 0;
 	pg->codehandleProcess = 0;
 	pg->vm = NSEEL_VM_alloc(); // create virtual machine
 	pg->vmFs = NSEEL_VM_regvar(pg->vm, "srate");
@@ -22,6 +23,7 @@ void LiveProgDestructor(JamesDSPLib *jdsp)
 	if (jdsp->eel.vm)
 	{
 		NSEEL_code_free(jdsp->eel.codehandleInit);
+		NSEEL_code_free(jdsp->eel.codehandleBlock);
 		NSEEL_code_free(jdsp->eel.codehandleProcess);
 		NSEEL_VM_free(jdsp->eel.vm);
 	}
@@ -35,7 +37,7 @@ void LiveProgDisable(JamesDSPLib *jdsp)
 {
 	jdsp->liveprogEnabled = 0;
 }
-int LiveProgLoadCode(JamesDSPLib *jdsp, char *codeTextInit, char *codeTextProcess)
+int LiveProgLoadCode(JamesDSPLib *jdsp, char *codeTextInit, char *codeTextBlock, char *codeTextProcess)
 {
 	LiveProg *pg = &jdsp->eel;
 	pg->compileSucessfully = 0;
@@ -52,6 +54,11 @@ int LiveProgLoadCode(JamesDSPLib *jdsp, char *codeTextInit, char *codeTextProces
 		NSEEL_code_free(pg->codehandleInit);
 		pg->codehandleInit = 0;
 	}
+	if (pg->codehandleBlock)
+	{
+		NSEEL_code_free(pg->codehandleBlock);
+		pg->codehandleBlock = 0;
+	}
 	if (pg->codehandleProcess)
 	{
 		NSEEL_code_free(pg->codehandleProcess);
@@ -65,6 +72,15 @@ int LiveProgLoadCode(JamesDSPLib *jdsp, char *codeTextInit, char *codeTextProces
 		return -1;
 	}
 	NSEEL_code_execute(pg->codehandleInit);
+	if (codeTextBlock && codeTextBlock[0])
+	{
+		pg->codehandleBlock = NSEEL_code_compile(pg->vm, codeTextBlock, 0);
+		if (!pg->codehandleBlock)
+		{
+			pg->compileSucessfully = 0;
+			return -3;
+		}
+	}
 	pg->codehandleProcess = NSEEL_code_compile(pg->vm, codeTextProcess, 0);
 	if (pg->codehandleInit && pg->codehandleProcess)
 	{
@@ -101,63 +117,67 @@ int LiveProgStringParser(JamesDSPLib *jdsp, char *eelCode)
 	if (!eelCode) return 0;
 	jdsp_lock(jdsp);
 	size_t strLen = strlen(eelCode);
-	const char *initRaw = strstr(eelCode, "@init");
-	if (!initRaw)
+	if (strLen > (1 << 20)) strLen = (1 << 20);
+
+	const char *kInit = strstr(eelCode, "@init");
+	const char *kBlock = strstr(eelCode, "@block");
+	const char *kSample = strstr(eelCode, "@sample");
+	if (!kInit)
 	{
 		jdsp_unlock(jdsp);
 		return 0;
 	}
-	const char *processRaw = strstr(eelCode, "@sample");
-	if (!processRaw)
+	if (!kSample)
 	{
 		jdsp_unlock(jdsp);
 		return -2;
 	}
-	/* pointers just past the keywords (and one optional separator) */
-	const char *initSeg = initRaw + 5;
-	if (*initSeg == ' ' || *initSeg == '\t' || *initSeg == '\n' || *initSeg == '\r') initSeg++;
-	const char *processSeg = processRaw + 7;
-	if (*processSeg == ' ' || *processSeg == '\t' || *processSeg == '\n' || *processSeg == '\r') processSeg++;
 
-	if (strLen > (1 << 20)) strLen = (1 << 20);
-	char *codeTextInit = (char*)calloc(strLen + 1, 1);
-	char *codeTextProcess = (char*)calloc(strLen + 1, 1);
-	if (!codeTextInit || !codeTextProcess)
+	/* Collect present sections sorted by position. */
+	const char *keys[3] = { kInit, kBlock, kSample };
+	int has[3] = { 1, kBlock ? 1 : 0, 1 };
+	int idx[3] = { 0, 1, 2 };
+	for (int a = 0; a < 3; a++)
+		for (int b = a + 1; b < 3; b++)
+			if (has[idx[a]] && has[idx[b]] && keys[idx[a]] > keys[idx[b]])
+			{
+				int t = idx[a]; idx[a] = idx[b]; idx[b] = t;
+			}
+
+	int presentIdx[3]; int pc = 0;
+	for (int i = 0; i < 3; i++)
+		if (has[idx[i]]) presentIdx[pc++] = idx[i];
+
+	char *bufInit = (char*)calloc(strLen + 1, 1);
+	char *bufBlock = (char*)calloc(strLen + 1, 1);
+	char *bufSample = (char*)calloc(strLen + 1, 1);
+	if (!bufInit || !bufBlock || !bufSample)
 	{
-		free(codeTextInit);
-		free(codeTextProcess);
+		free(bufInit); free(bufBlock); free(bufSample);
 		jdsp_unlock(jdsp);
 		return -3;
 	}
-	int errorMsg = 1;
-	if (initRaw < processRaw)
+
+	for (int p = 0; p < pc; p++)
 	{
-		/* @init before @sample */
-		size_t initLen = (size_t)(processRaw - initSeg);
-		if (initLen > strLen) initLen = strLen;
-		memcpy(codeTextInit, initSeg, initLen);
-		codeTextInit[initLen] = '\0';
-		size_t procLen = strlen(processSeg);
-		if (procLen > strLen) procLen = strLen;
-		memcpy(codeTextProcess, processSeg, procLen);
-		codeTextProcess[procLen] = '\0';
-		errorMsg = LiveProgLoadCode(jdsp, codeTextInit, codeTextProcess);
+		int si = presentIdx[p];
+		int kwlen = (si == 0) ? 5 : (si == 1 ? 6 : 7);
+		const char *start = keys[si] + kwlen;
+		if (*start == ' ' || *start == '\t' || *start == '\n' || *start == '\r') start++;
+		const char *end;
+		if (p + 1 < pc)
+			end = keys[presentIdx[p + 1]];
+		else
+			end = eelCode + strLen;
+		size_t len = (size_t)(end - start);
+		if (len > strLen) len = strLen;
+		char *dst = (si == 0) ? bufInit : (si == 1 ? bufBlock : bufSample);
+		memcpy(dst, start, len);
+		dst[len] = '\0';
 	}
-	else
-	{
-		/* @sample before @init */
-		size_t procLen = (size_t)(initRaw - processSeg);
-		if (procLen > strLen) procLen = strLen;
-		memcpy(codeTextProcess, processSeg, procLen);
-		codeTextProcess[procLen] = '\0';
-		size_t initLen = strlen(initSeg);
-		if (initLen > strLen) initLen = strLen;
-		memcpy(codeTextInit, initSeg, initLen);
-		codeTextInit[initLen] = '\0';
-		errorMsg = LiveProgLoadCode(jdsp, codeTextInit, codeTextProcess);
-	}
-	free(codeTextInit);
-	free(codeTextProcess);
+
+	int errorMsg = LiveProgLoadCode(jdsp, bufInit, bufBlock, bufSample);
+	free(bufInit); free(bufBlock); free(bufSample);
 	jdsp_unlock(jdsp);
 	return errorMsg;
 }
@@ -172,6 +192,8 @@ void LiveProgProcess(JamesDSPLib *jdsp, size_t n)
 	LiveProg *eel = &jdsp->eel;
     if (eel->compileSucessfully && eel->active)
 	{
+		if (eel->codehandleBlock)
+			NSEEL_code_execute(eel->codehandleBlock);
 		for (size_t i = 0; i < n; i++)
 		{
 			*eel->input1 = jdsp->tmpBuffer[0][i];

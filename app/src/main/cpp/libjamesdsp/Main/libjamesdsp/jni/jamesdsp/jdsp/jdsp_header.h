@@ -394,7 +394,7 @@ typedef struct
 typedef struct
 {
 	NSEEL_VMCTX vm;
-	NSEEL_CODEHANDLE codehandleInit, codehandleProcess;
+	NSEEL_CODEHANDLE codehandleInit, codehandleBlock, codehandleProcess;
 	float *vmFs, *input1, *input2;
 	int compileSucessfully;
     int active;
