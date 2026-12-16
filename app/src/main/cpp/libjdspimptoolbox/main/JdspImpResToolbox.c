@@ -638,6 +638,29 @@ JNIEXPORT jfloatArray JNICALL Java_me_timschneeberger_rootlessjamesdsp_interop_J
 	}
 	for (i = 0; i < channels; i++)
 		free(splittedBuffer[i]);
+	/* Auto-normalize IR: L2 (energy) normalization for loudness matching between
+	 * IRs and between wet/dry, plus a peak safety cap to avoid clipping. */
+	{
+		int totalSamples = (int)(channels * frameCount);
+		double sumSq = 0.0;
+		float peak = 0.0f;
+		for (i = 0; i < totalSamples; i++)
+		{
+			float v = pFrameBuffer[i];
+			sumSq += (double)v * (double)v;
+			float av = fabsf(v);
+			if (av > peak) peak = av;
+		}
+		if (totalSamples > 0 && sumSq > 1e-24 && peak > 1e-12f)
+		{
+			double scale = 1.0 / sqrt(sumSq); /* unit energy */
+			/* peak safety margin: cap at -6 dBFS */
+			if (peak * (float)scale > 0.5f)
+				scale = 0.5 / (double)peak;
+			for (i = 0; i < totalSamples; i++)
+				pFrameBuffer[i] *= (float)scale;
+		}
+	}
 	(*env)->ReleaseIntArrayElements(env, jadvParam, javaAdvSetPtr, 0);
 	jint *javaBasicInfoPtr = (jint*) (*env)->GetIntArrayElements(env, jImpInfo, 0);
 	javaBasicInfoPtr[0] = (int)channels;
