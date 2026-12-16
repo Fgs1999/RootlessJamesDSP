@@ -15,6 +15,7 @@ void NSEEL_HOSTSTUB_LeaveMutex() { pthread_once(&eel_host_mutex_once, eel_host_m
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 #include <time.h>
 void LiveProgConstructor(JamesDSPLib *jdsp)
 {
@@ -31,6 +32,13 @@ void LiveProgConstructor(JamesDSPLib *jdsp)
 	pg->input2 = NSEEL_VM_regvar(pg->vm, "spl1");
 	pg->dcBlockVar = NSEEL_VM_regvar(pg->vm, "dcblock");
 	*pg->dcBlockVar = 0.0f;
+	for (int s = 0; s < 8; s++)
+	{
+		char name[16];
+		snprintf(name, sizeof(name), "slider%d", s + 1);
+		pg->sliderVar[s] = NSEEL_VM_regvar(pg->vm, name);
+		*pg->sliderVar[s] = 0.0f;
+	}
 	pg->dcX1[0] = pg->dcX1[1] = 0.0f;
 	pg->dcY1[0] = pg->dcY1[1] = 0.0f;
 }
@@ -39,6 +47,7 @@ void LiveProgDestructor(JamesDSPLib *jdsp)
 	if (jdsp->eel.vm)
 	{
 		NSEEL_code_free(jdsp->eel.codehandleInit);
+		NSEEL_code_free(jdsp->eel.codehandleSlider);
 		NSEEL_code_free(jdsp->eel.codehandleBlock);
 		NSEEL_code_free(jdsp->eel.codehandleProcess);
 		NSEEL_VM_free(jdsp->eel.vm);
@@ -55,7 +64,14 @@ void LiveProgDisable(JamesDSPLib *jdsp)
 {
 	jdsp->liveprogEnabled = 0;
 }
-int LiveProgLoadCode(JamesDSPLib *jdsp, char *codeTextInit, char *codeTextBlock, char *codeTextProcess)
+void LiveProgSetSlider(JamesDSPLib *jdsp, int index, float value)
+{
+	if (index < 1 || index > 8) return;
+	LiveProg *pg = &jdsp->eel;
+	if (pg->sliderVar[index - 1])
+		*pg->sliderVar[index - 1] = value;
+}
+int LiveProgLoadCode(JamesDSPLib *jdsp, char *codeTextInit, char *codeTextSlider, char *codeTextBlock, char *codeTextProcess)
 {
 	LiveProg *pg = &jdsp->eel;
 	pg->compileSucessfully = 0;
@@ -69,12 +85,24 @@ int LiveProgLoadCode(JamesDSPLib *jdsp, char *codeTextInit, char *codeTextBlock,
 	pg->input2 = NSEEL_VM_regvar(pg->vm, "spl1");
 	pg->dcBlockVar = NSEEL_VM_regvar(pg->vm, "dcblock");
 	*pg->dcBlockVar = 0.0f;
+	for (int s = 0; s < 8; s++)
+	{
+		char name[16];
+		snprintf(name, sizeof(name), "slider%d", s + 1);
+		pg->sliderVar[s] = NSEEL_VM_regvar(pg->vm, name);
+		*pg->sliderVar[s] = 0.0f;
+	}
 	pg->dcX1[0] = pg->dcX1[1] = 0.0f;
 	pg->dcY1[0] = pg->dcY1[1] = 0.0f;
 	if (pg->codehandleInit)
 	{
 		NSEEL_code_free(pg->codehandleInit);
 		pg->codehandleInit = 0;
+	}
+	if (pg->codehandleSlider)
+	{
+		NSEEL_code_free(pg->codehandleSlider);
+		pg->codehandleSlider = 0;
 	}
 	if (pg->codehandleBlock)
 	{
@@ -94,6 +122,15 @@ int LiveProgLoadCode(JamesDSPLib *jdsp, char *codeTextInit, char *codeTextBlock,
 		return -1;
 	}
 	NSEEL_code_execute(pg->codehandleInit);
+	if (codeTextSlider && codeTextSlider[0])
+	{
+		pg->codehandleSlider = NSEEL_code_compile(pg->vm, codeTextSlider, 0);
+		if (!pg->codehandleSlider)
+		{
+			pg->compileSucessfully = 0;
+			return -2;
+		}
+	}
 	if (codeTextBlock && codeTextBlock[0])
 	{
 		pg->codehandleBlock = NSEEL_code_compile(pg->vm, codeTextBlock, 0);
@@ -142,6 +179,7 @@ int LiveProgStringParser(JamesDSPLib *jdsp, char *eelCode)
 	if (strLen > (1 << 20)) strLen = (1 << 20);
 
 	const char *kInit = strstr(eelCode, "@init");
+	const char *kSlider = strstr(eelCode, "@slider");
 	const char *kBlock = strstr(eelCode, "@block");
 	const char *kSample = strstr(eelCode, "@sample");
 	if (!kInit)
@@ -155,27 +193,29 @@ int LiveProgStringParser(JamesDSPLib *jdsp, char *eelCode)
 		return -2;
 	}
 
-	/* Collect present sections sorted by position. */
-	const char *keys[3] = { kInit, kBlock, kSample };
-	int has[3] = { 1, kBlock ? 1 : 0, 1 };
-	int idx[3] = { 0, 1, 2 };
-	for (int a = 0; a < 3; a++)
-		for (int b = a + 1; b < 3; b++)
+	/* Section table: 0=init,1=slider,2=block,3=sample. */
+	const char *keys[4] = { kInit, kSlider, kBlock, kSample };
+	const int kwlen[4] = { 5, 7, 6, 7 };
+	int has[4] = { 1, kSlider ? 1 : 0, kBlock ? 1 : 0, 1 };
+	int idx[4] = { 0, 1, 2, 3 };
+	for (int a = 0; a < 4; a++)
+		for (int b = a + 1; b < 4; b++)
 			if (has[idx[a]] && has[idx[b]] && keys[idx[a]] > keys[idx[b]])
 			{
 				int t = idx[a]; idx[a] = idx[b]; idx[b] = t;
 			}
 
-	int presentIdx[3]; int pc = 0;
-	for (int i = 0; i < 3; i++)
+	int presentIdx[4]; int pc = 0;
+	for (int i = 0; i < 4; i++)
 		if (has[idx[i]]) presentIdx[pc++] = idx[i];
 
 	char *bufInit = (char*)calloc(strLen + 1, 1);
+	char *bufSlider = (char*)calloc(strLen + 1, 1);
 	char *bufBlock = (char*)calloc(strLen + 1, 1);
 	char *bufSample = (char*)calloc(strLen + 1, 1);
-	if (!bufInit || !bufBlock || !bufSample)
+	if (!bufInit || !bufSlider || !bufBlock || !bufSample)
 	{
-		free(bufInit); free(bufBlock); free(bufSample);
+		free(bufInit); free(bufSlider); free(bufBlock); free(bufSample);
 		jdsp_unlock(jdsp);
 		return -3;
 	}
@@ -183,8 +223,7 @@ int LiveProgStringParser(JamesDSPLib *jdsp, char *eelCode)
 	for (int p = 0; p < pc; p++)
 	{
 		int si = presentIdx[p];
-		int kwlen = (si == 0) ? 5 : (si == 1 ? 6 : 7);
-		const char *start = keys[si] + kwlen;
+		const char *start = keys[si] + kwlen[si];
 		if (*start == ' ' || *start == '\t' || *start == '\n' || *start == '\r') start++;
 		const char *end;
 		if (p + 1 < pc)
@@ -193,13 +232,13 @@ int LiveProgStringParser(JamesDSPLib *jdsp, char *eelCode)
 			end = eelCode + strLen;
 		size_t len = (size_t)(end - start);
 		if (len > strLen) len = strLen;
-		char *dst = (si == 0) ? bufInit : (si == 1 ? bufBlock : bufSample);
+		char *dst = (si == 0) ? bufInit : (si == 1) ? bufSlider : (si == 2) ? bufBlock : bufSample;
 		memcpy(dst, start, len);
 		dst[len] = '\0';
 	}
 
-	int errorMsg = LiveProgLoadCode(jdsp, bufInit, bufBlock, bufSample);
-	free(bufInit); free(bufBlock); free(bufSample);
+	int errorMsg = LiveProgLoadCode(jdsp, bufInit, bufSlider, bufBlock, bufSample);
+	free(bufInit); free(bufSlider); free(bufBlock); free(bufSample);
 	jdsp_unlock(jdsp);
 	return errorMsg;
 }
@@ -214,6 +253,8 @@ void LiveProgProcess(JamesDSPLib *jdsp, size_t n)
 	LiveProg *eel = &jdsp->eel;
     if (eel->compileSucessfully && eel->active)
 	{
+		if (eel->codehandleSlider)
+			NSEEL_code_execute(eel->codehandleSlider);
 		if (eel->codehandleBlock)
 			NSEEL_code_execute(eel->codehandleBlock);
 		/* DC blocker coefficient (one-pole high-pass ~5 Hz). */
