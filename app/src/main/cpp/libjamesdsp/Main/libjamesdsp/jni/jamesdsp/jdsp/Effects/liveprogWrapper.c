@@ -171,12 +171,19 @@ const char* checkErrorCode(int errCode)
 		return "No syntax errors detected";
 	}
 }
+static char *cachedCode = NULL;
+static size_t cachedLen = 0;
 int LiveProgStringParser(JamesDSPLib *jdsp, char *eelCode)
 {
 	if (!eelCode) return 0;
 	jdsp_lock(jdsp);
 	size_t strLen = strlen(eelCode);
 	if (strLen > (1 << 20)) strLen = (1 << 20);
+	if (cachedCode && cachedLen == strLen && memcmp(cachedCode, eelCode, strLen) == 0)
+	{
+		jdsp_unlock(jdsp);
+		return 1;
+	}
 
 	const char *kInit = strstr(eelCode, "@init");
 	const char *kSlider = strstr(eelCode, "@slider");
@@ -239,6 +246,17 @@ int LiveProgStringParser(JamesDSPLib *jdsp, char *eelCode)
 
 	int errorMsg = LiveProgLoadCode(jdsp, bufInit, bufSlider, bufBlock, bufSample);
 	free(bufInit); free(bufSlider); free(bufBlock); free(bufSample);
+	if (errorMsg == 1)
+	{
+		free(cachedCode);
+		cachedCode = (char*)malloc(strLen + 1);
+		if (cachedCode)
+		{
+			memcpy(cachedCode, eelCode, strLen);
+			cachedCode[strLen] = '\0';
+			cachedLen = strLen;
+		}
+	}
 	jdsp_unlock(jdsp);
 	return errorMsg;
 }
