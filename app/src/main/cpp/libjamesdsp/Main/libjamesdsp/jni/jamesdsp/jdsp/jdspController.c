@@ -78,6 +78,8 @@ double getProcTime(int flen, int num, double dur)
 
 	int xlen = 2048 * 2048;
 	float *x = (float *)malloc(sizeof(float) * xlen);
+	if (!x)
+		return 0.0;
 	float lin = (float)pow(10.0, -100.0 / 20.0);	// 0.00001 = -100dB
 	float mul = (float)pow(lin, 1.0 / (double)xlen);
 	x[0] = 1.0;
@@ -86,6 +88,11 @@ double getProcTime(int flen, int num, double dur)
 
 	int hlen = flen * num;
 	float *h = (float *)malloc(sizeof(float) * hlen);
+	if (!h)
+	{
+		free(x);
+		return 0.0;
+	}
 	lin = (float)pow(10.0, -60.0 / 20.0);	// 0.001 = -60dB
 	mul = (float)pow(lin, 1.0 / (double)hlen);
 	h[0] = 1.0;
@@ -93,6 +100,12 @@ double getProcTime(int flen, int num, double dur)
 		h[n] = mul * h[n - 1];
 
 	float *y = (float *)malloc(sizeof(float) * flen);
+	if (!y)
+	{
+		free(x);
+		free(h);
+		return 0.0;
+	}
 
 	FFTConvolver1x1 filter;
 	FFTConvolver1x1Init(&filter);
@@ -118,29 +131,77 @@ double getProcTime(int flen, int num, double dur)
 }
 char benchmarkEnable = 0;
 char benchmarkCompletionFlag = 0;
+static const double defaultConvbench_c0[MAX_BENCHMARK] = { 2.4999999e-05f,4.9999999e-05f,9.9999997e-05f,0.0002f,0.0005f,0.001f,0.0021f,0.0057f,0.0126f,0.0293f };
+static const double defaultConvbench_c1[MAX_BENCHMARK] = { 3.1249999e-06f,6.2499998e-06f,1.2500000e-05f,2.4999999e-05f,4.9999999e-05f,9.9999997e-05f,0.0002f,0.0004f,0.0009f,0.0019f };
 double convbench_c0[MAX_BENCHMARK] = { 2.4999999e-05f,4.9999999e-05f,9.9999997e-05f,0.0002f,0.0005f,0.001f,0.0021f,0.0057f,0.0126f,0.0293f };
 double convbench_c1[MAX_BENCHMARK] = { 3.1249999e-06f,6.2499998e-06f,1.2500000e-05f,2.4999999e-05f,4.9999999e-05f,9.9999997e-05f,0.0002f,0.0004f,0.0009f,0.0019f };
+static pthread_mutex_t benchmarkMutex;
+static int benchmarkMutexReady = 0;
+static void ensureBenchmarkMutex(void)
+{
+	if (!benchmarkMutexReady)
+	{
+		pthread_mutex_init(&benchmarkMutex, NULL);
+		benchmarkMutexReady = 1;
+	}
+}
+static void copyBenchmarkLocked(double *c0, double *c1)
+{
+	ensureBenchmarkMutex();
+	pthread_mutex_lock(&benchmarkMutex);
+	memcpy(c0, convbench_c0, sizeof(convbench_c0));
+	memcpy(c1, convbench_c1, sizeof(convbench_c1));
+	pthread_mutex_unlock(&benchmarkMutex);
+}
 void JamesDSP_Load_benchmark(double *_c0, double *_c1)
 {
-	memcpy(convbench_c0, _c0, sizeof(convbench_c0));
-	memcpy(convbench_c1, _c1, sizeof(convbench_c1));
+	if (!_c0 || !_c1)
+		return;
+	double sanitized_c0[MAX_BENCHMARK];
+	double sanitized_c1[MAX_BENCHMARK];
+	for (int s = 0; s < MAX_BENCHMARK; s++)
+	{
+		double v0 = _c0[s];
+		double v1 = _c1[s];
+		if (!isfinite(v0) || v0 < 0.0)
+			v0 = defaultConvbench_c0[s];
+		if (!isfinite(v1) || v1 <= 0.0)
+			v1 = defaultConvbench_c1[s];
+		sanitized_c0[s] = v0;
+		sanitized_c1[s] = v1;
+	}
+	ensureBenchmarkMutex();
+	pthread_mutex_lock(&benchmarkMutex);
+	memcpy(convbench_c0, sanitized_c0, sizeof(convbench_c0));
+	memcpy(convbench_c1, sanitized_c1, sizeof(convbench_c1));
 	benchmarkCompletionFlag = 1;
 	benchmarkEnable = 1;
+	pthread_mutex_unlock(&benchmarkMutex);
+}
+void JamesDSP_Reset_benchmark()
+{
+	ensureBenchmarkMutex();
+	pthread_mutex_lock(&benchmarkMutex);
+	memcpy(convbench_c0, defaultConvbench_c0, sizeof(convbench_c0));
+	memcpy(convbench_c1, defaultConvbench_c1, sizeof(convbench_c1));
+	benchmarkCompletionFlag = 0;
+	benchmarkEnable = 0;
+	pthread_mutex_unlock(&benchmarkMutex);
 }
 void JamesDSP_Save_benchmark(double *_c0, double *_c1)
 {
-	memcpy(_c0, convbench_c0, sizeof(convbench_c0));
-	memcpy(_c1, convbench_c1, sizeof(convbench_c1));
+	if (!_c0 || !_c1)
+		return;
+	double c0[MAX_BENCHMARK];
+	double c1[MAX_BENCHMARK];
+	copyBenchmarkLocked(c0, c1);
+	memcpy(_c0, c0, sizeof(c0));
+	memcpy(_c1, c1, sizeof(c1));
 }
 void JamesDSP_Start_benchmark()
 {
-    benchmarkEnable = 1;
-
 	const int sflen_start = 64;
-	int s, m;
-	int sflen_best = sflen_start;
-	int mflen_best = 256;
-	int counter = 0;
+	int s;
 	double _c0[MAX_BENCHMARK];
 	double _c1[MAX_BENCHMARK];
 	for (s = 0; s < MAX_BENCHMARK; s++)
@@ -148,12 +209,10 @@ void JamesDSP_Start_benchmark()
 		int sflen = sflen_start << s;
 		int num = 1;
 		double tau_1 = getProcTime(sflen, num, 1.0);
-		counter++;
 		num = 16;
 		double tau_16 = getProcTime(sflen, num, 1.0);
-		counter++;
 		_c1[s] = (tau_16 - tau_1) / 15.0;
-		_c0[s] = tau_1 - convbench_c1[s];
+		_c0[s] = tau_1 - _c1[s];
 	}
 	JamesDSP_Load_benchmark(_c0, _c1);
 #ifdef DEBUG
@@ -183,6 +242,9 @@ int selectConvPartitions(JamesDSPLib *jdsp, unsigned int impulseLengthActual, un
 	int latency = jdsp->blockSize;
 	int type_best, begin_m, end_m;
 	int s = (int)log2(latency) - 6;
+	double c0[MAX_BENCHMARK];
+	double c1[MAX_BENCHMARK];
+	copyBenchmarkLocked(c0, c1);
 	if (s < 0)
 	{
 		printf("Latency must not smaller than 64\n");
@@ -200,8 +262,8 @@ int selectConvPartitions(JamesDSPLib *jdsp, unsigned int impulseLengthActual, un
 		num_m = (int)ceil((impulseLengthActual - num_s * latency) / (double)mflen);
 		if (num_m < 1)
 			num_m = 1;
-		tau_s = convbench_c0[s] + convbench_c1[s] * num_s;
-		tau_m = convbench_c0[s + m] + convbench_c1[s + m] * num_m;
+		tau_s = c0[s] + c1[s] * num_s;
+		tau_m = c0[s + m] + c1[s + m] * num_m;
 		cpu_load = 400.0 * (tau_s * mflen / latency + tau_m) * jdsp->fs / (double)mflen;
 		if (cpu_load < cpu_load_best)
 		{
@@ -212,7 +274,7 @@ int selectConvPartitions(JamesDSPLib *jdsp, unsigned int impulseLengthActual, un
 	}
 	// performance prediction with 1 segment length
 	num_s = (int)ceil(impulseLengthActual / (double)latency);
-	tau_s = convbench_c0[s] + convbench_c1[s] * num_s;
+	tau_s = c0[s] + c1[s] * num_s;
 	cpu_load = 400.0 * tau_s * jdsp->fs / (double)latency;
 	if (cpu_load < cpu_load_best)
 	{
@@ -225,6 +287,7 @@ int selectConvPartitions(JamesDSPLib *jdsp, unsigned int impulseLengthActual, un
 void JamesDSPGlobalMemoryAllocation()
 {
 	benchmarkCompletionFlag = 0;
+	ensureBenchmarkMutex();
 	NSEEL_start();
 #ifdef JAMESDSP_REFERENCE_IMPL
 	pthread_t benchmarkThread;
@@ -273,14 +336,6 @@ void JamesDSPReallocateBlock(JamesDSPLib *jdsp, size_t n)
 }
 void JamesDSPRefreshConvolutions(JamesDSPLib *jdsp, char refreshAll)
 {
-    // Temporary(?) bug fix when benchmarks are off
-   if(!benchmarkEnable) {
-#ifdef DEBUG
-        __android_log_print(ANDROID_LOG_INFO, TAG, "ignoring call to JamesDSPRefreshConvolutions(...) because benchmarks are disabled");
-#endif
-        return;
-    }
-
 #ifdef DEBUG
 	__android_log_print(ANDROID_LOG_INFO, TAG, "Buffer size changed, update convolution object to maximize performance");
 #endif

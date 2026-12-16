@@ -15,6 +15,7 @@ object JamesDspWrapper {
     external fun getBenchmarkSize(): Int
     external fun runBenchmark(c0: DoubleArray, c1: DoubleArray)
     external fun loadBenchmark(c0: DoubleArray, c1: DoubleArray)
+    external fun resetBenchmark()
 
     // Processing (interleaved)
     external fun processInt16(self: JamesDspHandle, input: ShortArray, output: ShortArray, offset: Int = -1, length: Int = -1)

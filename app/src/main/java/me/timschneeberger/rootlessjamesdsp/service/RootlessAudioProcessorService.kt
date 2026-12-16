@@ -76,6 +76,7 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
     private var mediaProjectionStartIntent: Intent? = null
 
     // Processing
+    @Volatile
     private var recreateRecorderRequested = false
     private var recorderThread: Thread? = null
     private lateinit var engine: JamesDspLocalEngine
@@ -96,7 +97,9 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
     private var excludeRestrictedSessions = false
 
     // Termination flags
+    @Volatile
     private var isProcessorDisposing = false
+    @Volatile
     private var isServiceDisposing = false
 
     // Shared preferences
@@ -424,21 +427,37 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
 
         // Load preferences
         val encoding = AudioEncoding.fromInt(
-            preferences.get<String>(R.string.key_audioformat_encoding).toIntOrNull() ?: 1
+            preferences.get<String>(R.string.key_audioformat_encoding).toIntOrNull() ?: AudioEncoding.PcmFloat.value
         )
-        val bufferSize = preferences.get<Float>(R.string.key_audioformat_buffersize).toInt()
-        val bufferSizeBytes = when (encoding) {
-            AudioEncoding.PcmFloat -> bufferSize * Float.SIZE_BYTES
-            else -> bufferSize * Short.SIZE_BYTES
-        }
+        val requestedSamples = preferences.get<Float>(R.string.key_audioformat_buffersize)
+            .toInt()
+            .coerceIn(MIN_BUFFER_SAMPLES, MAX_BUFFER_SAMPLES)
         val encodingFormat = when (encoding) {
             AudioEncoding.PcmShort -> AudioFormat.ENCODING_PCM_16BIT
             else -> AudioFormat.ENCODING_PCM_FLOAT
         }
+        val bytesPerSample = if (encoding == AudioEncoding.PcmShort) Short.SIZE_BYTES else Float.SIZE_BYTES
+        val frameSizeBytes = 2 * bytesPerSample
         val sampleRate = clamp(determineSamplingRate(), 44100, 48000)
+
+        // The buffer size preference counts interleaved samples (two samples per stereo frame).
+        var bufferFrames = (requestedSamples / 2).coerceAtLeast(1)
+        var bufferSizeBytes = bufferFrames * frameSizeBytes
+        val minBufferBytes = maxOf(
+            AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_STEREO, encodingFormat),
+            AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_STEREO, encodingFormat),
+            0
+        )
+        if (bufferSizeBytes < minBufferBytes) {
+            bufferFrames = (minBufferBytes + frameSizeBytes - 1) / frameSizeBytes
+            bufferSizeBytes = bufferFrames * frameSizeBytes
+            Timber.w("Buffer size raised from $requestedSamples to ${bufferFrames * 2} samples (platform minimum)")
+        }
+        val bufferSize = bufferFrames * 2
 
         Timber.i("Sample rate: $sampleRate; Encoding: ${encoding.name}; " +
                 "Buffer size: $bufferSize; Buffer size (bytes): $bufferSizeBytes ; " +
+                "Platform minimum (bytes): $minBufferBytes ; " +
                 "HAL buffer size (bytes): ${determineBufferSize()}")
 
         // Create recorder and track
@@ -470,26 +489,32 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
                     notificationSessions,
                 )
 
-                val floatBuffer = FloatArray(bufferSize)
-                val floatOutBuffer = FloatArray(bufferSize)
-                val shortBuffer = ShortArray(bufferSize)
-                val shortOutBuffer = ShortArray(bufferSize)
+                try {
+                    Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+                } catch (_: Exception) {
+                }
+
+                val shortBuffer = if (encoding == AudioEncoding.PcmShort) ShortArray(bufferSize) else null
+                val shortOutBuffer = if (encoding == AudioEncoding.PcmShort) ShortArray(bufferSize) else null
+                val floatBuffer = if (encoding != AudioEncoding.PcmShort) FloatArray(bufferSize) else null
+                val floatOutBuffer = if (encoding != AudioEncoding.PcmShort) FloatArray(bufferSize) else null
                 while (!isProcessorDisposing) {
                     if(recreateRecorderRequested) {
                         recreateRecorderRequested = false
                         Timber.d("Recreating recorder without stopping thread...")
-
-                        // Suspend track, release recorder
-                        recorder.stop()
-                        track.stop()
-                        recorder.release()
-
 
                         if (mediaProjection == null) {
                             Timber.e("Media projection handle is null, stopping service")
                             stopSelf()
                             return@Thread
                         }
+
+                        // Suspend track, release recorder
+                        if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                            recorder.stop()
+                        if (track.playState != AudioTrack.PLAYSTATE_STOPPED)
+                            track.stop()
+                        recorder.release()
 
                         // Recreate recorder with new AudioPlaybackRecordingConfiguration
                         recorder = buildAudioRecord(encodingFormat, sampleRate, bufferSizeBytes)
@@ -525,30 +550,52 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
                     }
 
                     // Choose encoding and process data
-                    if(encoding == AudioEncoding.PcmShort) {
-                        recorder.read(shortBuffer, 0, shortBuffer.size, AudioRecord.READ_BLOCKING)
-                        engine.processInt16(shortBuffer, shortOutBuffer)
-                        track.write(shortOutBuffer, 0, shortOutBuffer.size, AudioTrack.WRITE_BLOCKING)
+                    if (encoding == AudioEncoding.PcmShort) {
+                        val input = shortBuffer!!
+                        val output = shortOutBuffer!!
+                        val samplesRead = recorder.read(input, 0, input.size, AudioRecord.READ_BLOCKING)
+                        if (samplesRead < 0)
+                            throw IOException("AudioRecord.read failed: $samplesRead")
+                        if (samplesRead == 0)
+                            continue
+                        // Only process complete stereo frames
+                        val validSamples = samplesRead and 1.inv()
+                        if (validSamples == 0)
+                            continue
+                        engine.processInt16(input, output, 0, validSamples)
+                        writeAll(track, output, validSamples)
                     }
                     else {
-                        recorder.read(floatBuffer, 0, floatBuffer.size, AudioRecord.READ_BLOCKING)
-                        engine.processFloat(floatBuffer, floatOutBuffer)
-                        track.write(floatOutBuffer, 0, floatOutBuffer.size, AudioTrack.WRITE_BLOCKING)
+                        val input = floatBuffer!!
+                        val output = floatOutBuffer!!
+                        val samplesRead = recorder.read(input, 0, input.size, AudioRecord.READ_BLOCKING)
+                        if (samplesRead < 0)
+                            throw IOException("AudioRecord.read failed: $samplesRead")
+                        if (samplesRead == 0)
+                            continue
+                        // Only process complete stereo frames
+                        val validSamples = samplesRead and 1.inv()
+                        if (validSamples == 0)
+                            continue
+                        engine.processFloat(input, output, 0, validSamples)
+                        writeAll(track, output, validSamples)
                     }
                 }
             } catch (e: IOException) {
                 Timber.w(e)
-                // ignore
+                stopSelf()
             } catch (e: Exception) {
                 Timber.e("Exception in recorderThread raised")
                 Timber.e(e)
                 stopSelf()
             } finally {
                 // Clean up recorder and track
-                if(recorder.state != AudioRecord.STATE_UNINITIALIZED) {
+                if (recorder.state != AudioRecord.STATE_UNINITIALIZED &&
+                    recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                     recorder.stop()
                 }
-                if(track.state != AudioTrack.STATE_UNINITIALIZED) {
+                if (track.state != AudioTrack.STATE_UNINITIALIZED &&
+                    track.playState != AudioTrack.PLAYSTATE_STOPPED) {
                     track.stop()
                 }
 
@@ -557,6 +604,30 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
             }
         }
         recorderThread!!.start()
+    }
+
+    private fun writeAll(track: AudioTrack, buffer: ShortArray, count: Int) {
+        var offset = 0
+        while (offset < count) {
+            val written = track.write(buffer, offset, count - offset, AudioTrack.WRITE_BLOCKING)
+            if (written < 0)
+                throw IOException("AudioTrack.write failed: $written")
+            if (written == 0)
+                continue
+            offset += written
+        }
+    }
+
+    private fun writeAll(track: AudioTrack, buffer: FloatArray, count: Int) {
+        var offset = 0
+        while (offset < count) {
+            val written = track.write(buffer, offset, count - offset, AudioTrack.WRITE_BLOCKING)
+            if (written < 0)
+                throw IOException("AudioTrack.write failed: $written")
+            if (written == 0)
+                continue
+            offset += written
+        }
     }
 
     // Terminate recording thread
@@ -604,11 +675,11 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
             2 /* channels */ * 4 /* bytes */
         }
 
-        val bufferSize = if (((bufferSizeBytes % frameSizeInBytes) != 0 || bufferSizeBytes < 1)) {
-            Timber.e("Invalid audio buffer size $bufferSizeBytes")
-            128 * (bufferSizeBytes / 128)
+        var bufferSize = bufferSizeBytes - (bufferSizeBytes % frameSizeInBytes)
+        if (bufferSize < frameSizeInBytes) {
+            Timber.w("Invalid audio buffer size $bufferSizeBytes, using $frameSizeInBytes")
+            bufferSize = frameSizeInBytes
         }
-        else bufferSizeBytes
 
         Timber.d("Using buffer size $bufferSize")
 
@@ -679,6 +750,8 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
 
     companion object {
         const val SESSION_LOSS_MAX_RETRIES = 1
+        const val MIN_BUFFER_SAMPLES = 128
+        const val MAX_BUFFER_SAMPLES = 16384
 
         const val ACTION_START = BuildConfig.APPLICATION_ID + ".rootless.service.START"
         const val ACTION_STOP = BuildConfig.APPLICATION_ID + ".rootless.service.STOP"

@@ -586,6 +586,7 @@ extern void JamesDSPReallocateBlock(JamesDSPLib *jdsp, size_t blockSizeMax);
 extern void JamesDSP_Load_benchmark(double *_c0, double *_c1);
 extern void JamesDSP_Save_benchmark(double *_c0, double *_c1);
 extern void JamesDSP_Start_benchmark();
+extern void JamesDSP_Reset_benchmark();
 extern void jdsp_lock(JamesDSPLib *jdsp);
 extern void jdsp_unlock(JamesDSPLib *jdsp);
 extern void JamesDSPFree(JamesDSPLib *jdsp);

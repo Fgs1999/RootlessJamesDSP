@@ -175,8 +175,20 @@ Java_me_timschneeberger_rootlessjamesdsp_interop_JamesDspWrapper_runBenchmark(JN
 {
     LOGD("JamesDspWrapper::runBenchmark: started");
 
+    if (env->GetArrayLength(jc0) < MAX_BENCHMARK || env->GetArrayLength(jc1) < MAX_BENCHMARK)
+    {
+        LOGE("JamesDspWrapper::runBenchmark: benchmark arrays too small");
+        return;
+    }
+
     auto c0 = env->GetDoubleArrayElements(jc0, nullptr);
     auto c1 = env->GetDoubleArrayElements(jc1, nullptr);
+    if (!c0 || !c1)
+    {
+        if (c0) env->ReleaseDoubleArrayElements(jc0, c0, JNI_ABORT);
+        if (c1) env->ReleaseDoubleArrayElements(jc1, c1, JNI_ABORT);
+        return;
+    }
 
     JamesDSP_Start_benchmark();
     JamesDSP_Save_benchmark(c0, c1);
@@ -190,13 +202,32 @@ Java_me_timschneeberger_rootlessjamesdsp_interop_JamesDspWrapper_loadBenchmark(J
 {
     LOGD("JamesDspWrapper::loadBenchmark: loading data");
 
+    if (env->GetArrayLength(jc0) < MAX_BENCHMARK || env->GetArrayLength(jc1) < MAX_BENCHMARK)
+    {
+        LOGE("JamesDspWrapper::loadBenchmark: benchmark arrays too small");
+        return;
+    }
+
     auto c0 = env->GetDoubleArrayElements(jc0, nullptr);
     auto c1 = env->GetDoubleArrayElements(jc1, nullptr);
+    if (!c0 || !c1)
+    {
+        if (c0) env->ReleaseDoubleArrayElements(jc0, c0, JNI_ABORT);
+        if (c1) env->ReleaseDoubleArrayElements(jc1, c1, JNI_ABORT);
+        return;
+    }
 
     JamesDSP_Load_benchmark(c0, c1);
 
     env->ReleaseDoubleArrayElements(jc0, c0, JNI_ABORT);
     env->ReleaseDoubleArrayElements(jc1, c1, JNI_ABORT);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_me_timschneeberger_rootlessjamesdsp_interop_JamesDspWrapper_resetBenchmark(JNIEnv *env, jobject obj)
+{
+    LOGD("JamesDspWrapper::resetBenchmark: resetting to default data");
+    JamesDSP_Reset_benchmark();
 }
 
 extern "C"

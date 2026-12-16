@@ -14,6 +14,7 @@
     <string name="key_powered_on" translatable="false">powered_on</string>
     <string name="key_benchmark_c0" translatable="false">benchmark_c0</string>
     <string name="key_benchmark_c1" translatable="false">benchmark_c1</string>
+    <string name="key_benchmark_meta" translatable="false">benchmark_meta</string>
 
     <!-- Settings categories (static) -->
     <string name="key_appearance" translatable="false">appearance</string>
