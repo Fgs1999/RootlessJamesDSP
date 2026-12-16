@@ -396,8 +396,10 @@ typedef struct
 	NSEEL_VMCTX vm;
 	NSEEL_CODEHANDLE codehandleInit, codehandleBlock, codehandleProcess;
 	float *vmFs, *input1, *input2;
+	float *dcBlockVar;
 	int compileSucessfully;
     int active;
+	float dcX1[2], dcY1[2];
 } LiveProg;
 typedef struct
 {

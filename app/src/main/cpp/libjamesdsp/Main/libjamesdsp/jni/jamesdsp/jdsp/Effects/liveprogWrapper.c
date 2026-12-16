@@ -17,6 +17,10 @@ void LiveProgConstructor(JamesDSPLib *jdsp)
 	*pg->vmFs = jdsp->fs;
 	pg->input1 = NSEEL_VM_regvar(pg->vm, "spl0");
 	pg->input2 = NSEEL_VM_regvar(pg->vm, "spl1");
+	pg->dcBlockVar = NSEEL_VM_regvar(pg->vm, "dcblock");
+	*pg->dcBlockVar = 0.0f;
+	pg->dcX1[0] = pg->dcX1[1] = 0.0f;
+	pg->dcY1[0] = pg->dcY1[1] = 0.0f;
 }
 void LiveProgDestructor(JamesDSPLib *jdsp)
 {
@@ -31,6 +35,8 @@ void LiveProgDestructor(JamesDSPLib *jdsp)
 void LiveProgEnable(JamesDSPLib *jdsp)
 {
 	*jdsp->eel.vmFs = jdsp->fs;
+	jdsp->eel.dcX1[0] = jdsp->eel.dcX1[1] = 0.0f;
+	jdsp->eel.dcY1[0] = jdsp->eel.dcY1[1] = 0.0f;
 	jdsp->liveprogEnabled = 1;
 }
 void LiveProgDisable(JamesDSPLib *jdsp)
@@ -49,6 +55,10 @@ int LiveProgLoadCode(JamesDSPLib *jdsp, char *codeTextInit, char *codeTextBlock,
 	*pg->vmFs = jdsp->fs;
 	pg->input1 = NSEEL_VM_regvar(pg->vm, "spl0");
 	pg->input2 = NSEEL_VM_regvar(pg->vm, "spl1");
+	pg->dcBlockVar = NSEEL_VM_regvar(pg->vm, "dcblock");
+	*pg->dcBlockVar = 0.0f;
+	pg->dcX1[0] = pg->dcX1[1] = 0.0f;
+	pg->dcY1[0] = pg->dcY1[1] = 0.0f;
 	if (pg->codehandleInit)
 	{
 		NSEEL_code_free(pg->codehandleInit);
@@ -194,13 +204,31 @@ void LiveProgProcess(JamesDSPLib *jdsp, size_t n)
 	{
 		if (eel->codehandleBlock)
 			NSEEL_code_execute(eel->codehandleBlock);
+		/* DC blocker coefficient (one-pole high-pass ~5 Hz). */
+		float dcR = 1.0f - (2.0f * 3.14159265f * 5.0f / jdsp->fs);
+		if (dcR < 0.9f) dcR = 0.9f;
+		if (dcR > 0.9999f) dcR = 0.9999f;
+		int applyDc = (eel->dcBlockVar && *eel->dcBlockVar != 0.0f);
 		for (size_t i = 0; i < n; i++)
 		{
 			*eel->input1 = jdsp->tmpBuffer[0][i];
 			*eel->input2 = jdsp->tmpBuffer[1][i];
 			NSEEL_code_execute(eel->codehandleProcess);
-			jdsp->tmpBuffer[0][i] = lp_flush(*eel->input1);
-			jdsp->tmpBuffer[1][i] = lp_flush(*eel->input2);
+			float o0 = lp_flush(*eel->input1);
+			float o1 = lp_flush(*eel->input2);
+			if (applyDc)
+			{
+				float y0 = o0 - eel->dcX1[0] + dcR * eel->dcY1[0];
+				eel->dcX1[0] = o0;
+				eel->dcY1[0] = y0;
+				o0 = y0;
+				float y1 = o1 - eel->dcX1[1] + dcR * eel->dcY1[1];
+				eel->dcX1[1] = o1;
+				eel->dcY1[1] = y1;
+				o1 = y1;
+			}
+			jdsp->tmpBuffer[0][i] = o0;
+			jdsp->tmpBuffer[1][i] = o1;
 		}
 	}
 }
