@@ -28,24 +28,38 @@ struct AcbreDiagnostics {
     uint64_t bypassedFrames;
     uint64_t validationErrors;
     uint64_t configUpdates;
+    uint64_t activeFrames;
+    uint64_t detectedEvents;
     uint32_t preparedSampleRate;
     uint32_t preparedMaxFrames;
+    uint32_t lastF0MilliHz;
+    uint32_t lastPeriodicityMilli;
     AcbreState state;
     AcbreStatus lastStatus;
 };
 
-// Native ACBRE skeleton. This phase implements exact bypass only:
-// y[n] = x[n] for both channels.
+// ACBRE v2.0 native engine.
 //
-// process() is real-time safe: no allocation, no locks, no I/O, no exceptions.
-// All resources are fixed inside the object. prepare()/initialize()/release()
-// are control-path calls and must not run concurrently with process().
+// Implements the DSP pipeline validated by the Python reference model:
+// BEI (YIN+MPM) -> DBE + HRE + SRE + FRE -> USVM + energy budget -> SIE -> OIM.
 //
-// Future modules (not implemented here): BEI, DBE, HRE, SRE, FRE, USVM, SIE,
-// OIM. See acbre_future_modules.h for the contribution taxonomy.
+// Controls:
+//   amount    [0,1] master mix / energy budget. amount == 0 is exact bypass
+//             (bit-preserving copy), including default configuration.
+//   depth     [0,1] subharmonic weight and second subharmonic enable (> 0.8).
+//   punch     [0,1] transient reinforcement factor for DBE.
+//   harmonics [0,1] HRE partial count (1..8), decay and frequency limit.
+//
+// process() is real-time safe: no heap allocation, no locks, no I/O,
+// no exceptions. All DSP storage lives in the object, created before process.
+// prepare()/reset()/release() are control-path calls and must not run
+// concurrently with process(). setConfig() is safe to call from a control
+// thread while process() runs (lock-free 32-bit atomics).
 class AcbreEngine {
 public:
+    struct Impl;
     AcbreEngine() noexcept;
+    ~AcbreEngine();
 
     AcbreEngine(const AcbreEngine&) = delete;
     AcbreEngine& operator=(const AcbreEngine&) = delete;
@@ -71,6 +85,8 @@ public:
     AcbreDiagnostics diagnostics() const noexcept;
 
 private:
+    Impl* impl_;
+
     AcbreState state_;
     AcbreConfig config_;
     uint32_t sampleRate_;
@@ -80,6 +96,13 @@ private:
     AcbreDiagnostics diagnostics_;
 
     void fail(AcbreStatus status) noexcept;
+    void resetDspState() noexcept;
+    void applyConfigToDsp(const AcbreConfig& config) noexcept;
+    void processChunk(const float* inLeft,
+                      const float* inRight,
+                      float* outLeft,
+                      float* outRight,
+                      uint32_t frames) noexcept;
 };
 
 } // namespace acbre
