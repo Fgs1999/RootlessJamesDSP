@@ -16,6 +16,9 @@ include(libcrashlytics-connector/CMakeLists.txt)
 include(libjdspimptoolbox/CMakeLists.txt)
 include(libjamesdsp-wrapper/CMakeLists.txt)
 
+# ACBRE native skeleton (not linked to jamesdsp or jamesdsp-wrapper yet)
+add_subdirectory(acbre)
+
 file(GLOB_RECURSE LIBJAMESDSP_SOURCE_FILES CONFIGURE_DEPENDS
         ${CMAKE_CURRENT_LIST_DIR}/libjamesdsp/Main/libjamesdsp/jni/jamesdsp/jdsp/*.c
         ${CMAKE_CURRENT_LIST_DIR}/libjamesdsp/Main/libjamesdsp/jni/jamesdsp/jdsp/*.h)

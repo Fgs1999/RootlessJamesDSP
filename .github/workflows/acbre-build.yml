@@ -1,0 +1,179 @@
+name: ACBRE Build (BassProcesor)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: "Build type to compile"
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - debug
+          - release
+  push:
+    branches:
+      - BassProcesor
+  pull_request:
+    branches:
+      - BassProcesor
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.build_type || 'both' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Prepare build matrix
+    runs-on: ubuntu-latest
+    outputs:
+      build_types: ${{ steps.matrix.outputs.build_types }}
+    steps:
+      - name: Resolve build types
+        id: matrix
+        shell: bash
+        run: |
+          case "${{ inputs.build_type || 'both' }}" in
+            debug)   echo 'build_types=["debug"]' >> "$GITHUB_OUTPUT" ;;
+            release) echo 'build_types=["release"]' >> "$GITHUB_OUTPUT" ;;
+            *)       echo 'build_types=["debug","release"]' >> "$GITHUB_OUTPUT" ;;
+          esac
+
+  build:
+    name: ${{ matrix.build_type }} (armeabi-v7a, arm64-v8a, x86, x86_64)
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        build_type: ${{ fromJson(needs.prepare.outputs.build_types) }}
+
+    steps:
+      - name: Verify BassProcesor branch
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          test "${GITHUB_REF_NAME}" = "BassProcesor" || {
+            echo "Manual builds must run from the BassProcesor branch (current: ${GITHUB_REF_NAME})"
+            exit 1
+          }
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "cmake;3.22.1" \
+            "ndk;27.0.12077973"
+          echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT}/ndk/27.0.12077973" >> "$GITHUB_ENV"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve project version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION_NAME="$(sed -nE 's/.*versionName *= *"([^"]+)".*/\1/p' buildSrc/src/main/kotlin/AndroidConfig.kt | head -n 1)"
+          test -n "${VERSION_NAME}"
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "APP_VERSION=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "BUILD_TYPE=${{ matrix.build_type }}" >> "$GITHUB_ENV"
+
+      - name: Build rootlessFull ${{ matrix.build_type }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TYPE="${{ matrix.build_type }}"
+          CAPITALIZED="$(tr '[:lower:]' '[:upper:]' <<< "${TYPE:0:1}")${TYPE:1}"
+          ./gradlew --no-daemon --stacktrace "assembleRootlessFull${CAPITALIZED}"
+
+      - name: Verify four ABI APKs and native libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          TYPE="${{ matrix.build_type }}"
+          OUT="app/build/outputs/apk/rootlessFull/${TYPE}"
+          test -d "${OUT}"
+          ls -l "${OUT}"
+          shopt -s nullglob
+          for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+            APKS=("${OUT}"/*-"${abi}"-"${TYPE}"*.apk)
+            test "${#APKS[@]}" -gt 0
+            APK="${APKS[0]}"
+            unzip -l "${APK}" > /tmp/apk_list.txt
+            grep -q "lib/${abi}/libjamesdsp.so" /tmp/apk_list.txt
+            grep -q "lib/${abi}/libjamesdsp-wrapper.so" /tmp/apk_list.txt
+            test -n "$(find app/.cxx -path "*/${abi}/*" -name "libacbre.a" -print -quit)" || {
+              echo "Missing libacbre.a for ${abi}"
+              exit 1
+            }
+            echo "Verified ${abi}: ${APK}"
+          done
+
+      - name: Upload armeabi-v7a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RootlessJamesDSP-v${{ env.VERSION_NAME }}-rootlessFull-${{ matrix.build_type }}-armeabi-v7a
+          path: app/build/outputs/apk/rootlessFull/${{ matrix.build_type }}/*-armeabi-v7a-${{ matrix.build_type }}*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload arm64-v8a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RootlessJamesDSP-v${{ env.VERSION_NAME }}-rootlessFull-${{ matrix.build_type }}-arm64-v8a
+          path: app/build/outputs/apk/rootlessFull/${{ matrix.build_type }}/*-arm64-v8a-${{ matrix.build_type }}*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload x86 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RootlessJamesDSP-v${{ env.VERSION_NAME }}-rootlessFull-${{ matrix.build_type }}-x86
+          path: app/build/outputs/apk/rootlessFull/${{ matrix.build_type }}/*-x86-${{ matrix.build_type }}*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload x86_64 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RootlessJamesDSP-v${{ env.VERSION_NAME }}-rootlessFull-${{ matrix.build_type }}-x86_64
+          path: app/build/outputs/apk/rootlessFull/${{ matrix.build_type }}/*-x86_64-${{ matrix.build_type }}*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload universal APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RootlessJamesDSP-v${{ env.VERSION_NAME }}-rootlessFull-${{ matrix.build_type }}-universal
+          path: app/build/outputs/apk/rootlessFull/${{ matrix.build_type }}/*-universal-${{ matrix.build_type }}*.apk
+          if-no-files-found: error
+          retention-days: 14
