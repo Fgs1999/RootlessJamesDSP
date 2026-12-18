@@ -109,6 +109,26 @@ static void sb_calc_highpass(SBBiquad *q, double fs, double fc, double Q)
 	q->a2 = (1.0 - alpha) / a0;
 }
 
+static void sb_calc_bandpass(SBBiquad *q, double fs, double fc, double Q)
+{
+	if (fc < 10.0)
+		fc = 10.0;
+	if (fc > fs * 0.45)
+		fc = fs * 0.45;
+	if (Q < 0.1)
+		Q = 0.1;
+	double w0 = 2.0 * SB_PI * fc / fs;
+	double cs = cos(w0);
+	double sn = sin(w0);
+	double alpha = sn / (2.0 * Q);
+	double a0 = 1.0 + alpha;
+	q->b0 = (float)(alpha / a0);
+	q->b1 = 0.0;
+	q->b2 = (float)(-alpha / a0);
+	q->a1 = (float)(-2.0 * cs / a0);
+	q->a2 = (float)((1.0 - alpha) / a0);
+}
+
 static void sb_calc_peaking(SBBiquad *q, double fs, double fc, double Q, double dBgain)
 {
 	if (!isfinite(dBgain))
@@ -222,6 +242,9 @@ static void sb_update_derived(SpectralBass *sb)
 	sb->atkLim = (float)(1.0 - exp(-1.0 / (0.002 * fs)));
 	sb->relLim = (float)(exp(-1.0 / (0.080 * fs)));
 
+	sb->vgCoef = (float)(1.0 - exp(-1.0 / (0.015 * fs)));
+	sb->kgCoef = (float)(1.0 - exp(-1.0 / (0.008 * fs)));
+
 	for (int ch = 0; ch < 2; ch++)
 	{
 		for (int st = 0; st < 2; st++)
@@ -232,8 +255,11 @@ static void sb_update_derived(SpectralBass *sb)
 		sb_calc_peaking(&sb->peak[ch], fs, 190.0, 1.0, 0.0);
 	}
 
-	sb_calc_highpass(&sb->zcHp, fs, 42.0, SB_Q_BUTTERWORTH);
-	sb_calc_lowpass(&sb->zcLp, fs, 115.0, SB_Q_BUTTERWORTH);
+	sb_calc_highpass(&sb->tbHp, fs, 30.0, SB_Q_BUTTERWORTH);
+	sb_calc_lowpass(&sb->tbLp, fs, 95.0, SB_Q_BUTTERWORTH);
+	sb_calc_bandpass(&sb->vmBp, fs, 260.0, 0.8);
+	sb_calc_highpass(&sb->snHp, fs, 1600.0, SB_Q_BUTTERWORTH);
+
 	sb_calc_highpass(&sb->sideHpf, fs, 85.0, SB_Q_BUTTERWORTH);
 
 	sb->excActive = 0;
@@ -279,8 +305,12 @@ static void sb_clear_states(SpectralBass *sb)
 	}
 	sb_biquad_reset(&sb->subShelfL);
 	sb_biquad_reset(&sb->subShelfR);
-	sb_biquad_reset(&sb->zcHp);
-	sb_biquad_reset(&sb->zcLp);
+	sb_biquad_reset(&sb->trackL);
+	sb_biquad_reset(&sb->trackR);
+	sb_biquad_reset(&sb->tbHp);
+	sb_biquad_reset(&sb->tbLp);
+	sb_biquad_reset(&sb->vmBp);
+	sb_biquad_reset(&sb->snHp);
 	sb_biquad_reset(&sb->sideHpf);
 
 	if (sb->delayBuf && sb->delayLen > 0)
@@ -296,6 +326,13 @@ static void sb_clear_states(SpectralBass *sb)
 	sb->envLim = 0.0f;
 	sb->gLimSmooth = 1.0f;
 
+	sb->envTrueBass = 0.0f;
+	sb->envVoiceMid = 0.0f;
+	sb->envTrueBassFast = 0.0f;
+	sb->envSnapFast = 0.0f;
+	sb->isVoiceGate = 1.0f;
+	sb->isKickGate = 1.0f;
+
 	sb->unmaskCounter = 0;
 	sb->lastUnmaskDb = 0.0f;
 	sb->telemetryPunch = 0.0f;
@@ -304,14 +341,15 @@ static void sb_clear_states(SpectralBass *sb)
 	sb->shelfUpdateCnt = 0;
 	sb->lastShelfDb = 0.0f;
 
-	sb->prevBp = 0.0f;
-	sb->envBp = 0.0f;
-	sb->samplesSinceZc = 0.0f;
-	sb->f0Inst = 60.0f;
-	sb->f0Smooth = 60.0f;
-	sb->zcConf = 0.0f;
-	sb->phSub = 0.0f;
-	sb->zcArmed = 0;
+	sb->trackedFc = 60.0f;
+	sb->lastTrackFc = 0.0f;
+	sb->lastTrackDb = 0.0f;
+	sb->trackUpdateCnt = 0;
+
+	sb->yinF0 = 60.0f;
+	sb->bassPitchConf = 0.0f;
+	sb->yinCounter = 0;
+	sb_osc_reset(&sb->yinSubOsc);
 
 	sb->decimCounter = 0;
 	sb->hopCounter = 0;
@@ -347,14 +385,17 @@ void SpectralBassInit(SpectralBass *sb, float fs)
 	sb->excursionTarget = sb->excursionCur = 0.0f;
 	sb->gDensSmooth = 1.0f;
 	sb->gLimSmooth = 1.0f;
-	sb->f0Inst = 60.0f;
-	sb->f0Smooth = 60.0f;
+	sb->trackedFc = 60.0f;
+	sb->yinF0 = 60.0f;
+	sb->isVoiceGate = 1.0f;
+	sb->isKickGate = 1.0f;
 	for (int s = 0; s < SB_NUM_SLOTS; s++)
 	{
 		sb_osc_reset(&sb->slots[s].h2);
 		sb_osc_reset(&sb->slots[s].h3);
 		sb_osc_reset(&sb->slots[s].sub);
 	}
+	sb_osc_reset(&sb->yinSubOsc);
 
 	if (!isfinite(fs) || fs <= 0.0f)
 		fs = 48000.0f;
@@ -611,6 +652,106 @@ static void sb_detect_peaks(SpectralBass *sb)
 	}
 }
 
+static void sb_run_yin(SpectralBass *sb)
+{
+	float fsSub = sb->fsSub;
+	int tauMin = (int)(fsSub / 115.0f);
+	if (tauMin < 4)
+		tauMin = 4;
+	int tauMax = (int)(fsSub / 30.0f);
+	if (tauMax > SB_YIN_MAX_TAU)
+		tauMax = SB_YIN_MAX_TAU;
+	if (tauMax < tauMin)
+		tauMax = tauMin;
+
+	int totalYin = tauMax + SB_YIN_W;
+	if (totalYin > SB_FFT_N)
+		totalYin = SB_FFT_N;
+	if (totalYin < tauMax + 1)
+		totalYin = tauMax + 1;
+
+	float yinBuf[SB_YIN_MAX_TAU + SB_YIN_W];
+	for (int i = 0; i < totalYin; i++)
+	{
+		int idx = (sb->ringPos + SB_FFT_N - totalYin + i) & (SB_FFT_N - 1);
+		yinBuf[i] = sb_sanitize_f(sb->ring[idx]);
+	}
+
+	float cmndfArr[SB_YIN_MAX_TAU + 1];
+	cmndfArr[0] = 1.0f;
+	float runningSum = 0.0f;
+	for (int tau = 1; tau <= tauMax; tau++)
+	{
+		float sum = 0.0f;
+		for (int j = 0; j < SB_YIN_W; j++)
+		{
+			float delta = yinBuf[tauMax + j] - yinBuf[tauMax - tau + j];
+			sum += delta * delta;
+		}
+		runningSum += sum;
+		cmndfArr[tau] = (runningSum > 0.0f) ? (sum * (float)tau / runningSum) : 1.0f;
+	}
+
+	int bestTau = tauMin;
+	int found = 0;
+	for (int tau = tauMin; tau <= tauMax; tau++)
+	{
+		if (tau > tauMin && tau < tauMax)
+		{
+			if (cmndfArr[tau] < cmndfArr[tau - 1] && cmndfArr[tau] <= cmndfArr[tau + 1] && cmndfArr[tau] < 0.20f)
+			{
+				bestTau = tau;
+				found = 1;
+				break;
+			}
+		}
+	}
+	if (!found)
+	{
+		float minC = cmndfArr[tauMin];
+		bestTau = tauMin;
+		for (int tau = tauMin + 1; tau <= tauMax; tau++)
+		{
+			if (cmndfArr[tau] < minC)
+			{
+				minC = cmndfArr[tau];
+				bestTau = tau;
+			}
+		}
+	}
+
+	float delta = 0.0f;
+	if (bestTau > tauMin && bestTau < tauMax)
+	{
+		float a = cmndfArr[bestTau - 1];
+		float b = cmndfArr[bestTau];
+		float c = cmndfArr[bestTau + 1];
+		float denom = a - 2.0f * b + c;
+		if (fabsf(denom) > 1e-12f)
+			delta = 0.5f * (a - c) / denom;
+		delta = sb_clampf(delta, -0.5f, 0.5f);
+	}
+
+	float bestTauF = (float)bestTau + delta;
+	if (bestTauF < 1.0f)
+		bestTauF = 1.0f;
+	float f0 = fsSub / bestTauF;
+	if (!isfinite(f0))
+		f0 = sb->yinF0;
+	f0 = sb_clampf(f0, 30.0f, 120.0f);
+
+	float minCmndf = cmndfArr[bestTau];
+	float conf = sb_clampf((0.35f - minCmndf) / 0.28f, 0.0f, 1.0f);
+
+	if (conf > 0.3f)
+		sb->yinF0 += 0.25f * (f0 - sb->yinF0);
+	sb->bassPitchConf += 0.20f * (conf - sb->bassPitchConf);
+	if (!isfinite(sb->yinF0))
+		sb->yinF0 = 60.0f;
+	if (!isfinite(sb->bassPitchConf))
+		sb->bassPitchConf = 0.0f;
+}
+
 void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 {
 	if (!sb || !sb->initialized || !bufL || !bufR)
@@ -647,36 +788,63 @@ void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 		highR = (float)sb_biquad_process(&sb->hp[1][1], (double)highR);
 
 		float lowMono = 0.5f * (lowL + lowR);
-		float absLow = fabsf(lowMono);
-		if (!isfinite(absLow))
-			absLow = 0.0f;
+		float inMono = 0.5f * (inL + inR);
 
-		// Transient (punch) envelopes
-		sb->envFast += (absLow - sb->envFast) * (absLow > sb->envFast ? sb->atkFastCoef : sb->relFastCoef);
-		sb->envSlow += (absLow - sb->envSlow) * (absLow > sb->envSlow ? sb->atkSlowCoef : sb->relSlowCoef);
-		if (!isfinite(sb->envFast))
-			sb->envFast = 0.0f;
-		if (!isfinite(sb->envSlow))
-			sb->envSlow = 0.0f;
+		// Anti-voice / anti-snare analysis filters
+		float trueBass = (float)sb_biquad_process(&sb->tbHp, (double)inMono);
+		trueBass = (float)sb_biquad_process(&sb->tbLp, (double)trueBass);
+		float voiceMid = (float)sb_biquad_process(&sb->vmBp, (double)inMono);
+		float snapBand = (float)sb_biquad_process(&sb->snHp, (double)inMono);
+
+		float atb = fabsf(trueBass);
+		float avm = fabsf(voiceMid);
+		float atbf = fabsf(trueBass);
+		float asb = fabsf(snapBand);
+
+		sb->envTrueBass += (atb - sb->envTrueBass) * (atb > sb->envTrueBass ? 0.05f : 0.005f);
+		sb->envVoiceMid += (avm - sb->envVoiceMid) * (avm > sb->envVoiceMid ? 0.05f : 0.005f);
+		sb->envTrueBassFast += (atbf - sb->envTrueBassFast) * (atbf > sb->envTrueBassFast ? 0.2f : 0.05f);
+		sb->envSnapFast += (asb - sb->envSnapFast) * (asb > sb->envSnapFast ? 0.2f : 0.05f);
+		if (!isfinite(sb->envTrueBass)) sb->envTrueBass = 0.0f;
+		if (!isfinite(sb->envVoiceMid)) sb->envVoiceMid = 0.0f;
+		if (!isfinite(sb->envTrueBassFast)) sb->envTrueBassFast = 0.0f;
+		if (!isfinite(sb->envSnapFast)) sb->envSnapFast = 0.0f;
+
+		float bassToMid = sb->envTrueBass / (sb->envVoiceMid + 0.008f);
+		float voiceGateTarget = sb_clampf((bassToMid - 0.18f) / 0.30f, 0.0f, 1.0f);
+		sb->isVoiceGate += (voiceGateTarget - sb->isVoiceGate) * sb->vgCoef;
+		if (!isfinite(sb->isVoiceGate)) sb->isVoiceGate = 1.0f;
+
+		float kickToSnap = sb->envTrueBassFast / (sb->envSnapFast + 0.010f);
+		float kickGateTarget = sb_clampf((kickToSnap - 0.25f) / 0.45f, 0.0f, 1.0f);
+		sb->isKickGate += (kickGateTarget - sb->isKickGate) * sb->kgCoef;
+		if (!isfinite(sb->isKickGate)) sb->isKickGate = 1.0f;
+
+		float absLowMono = fabsf(lowMono);
+
+		// Transient (punch) envelopes use trueBass
+		float absPunch = fabsf(trueBass);
+		sb->envFast += (absPunch - sb->envFast) * (absPunch > sb->envFast ? sb->atkFastCoef : sb->relFastCoef);
+		sb->envSlow += (absPunch - sb->envSlow) * (absPunch > sb->envSlow ? sb->atkSlowCoef : sb->relSlowCoef);
+		if (!isfinite(sb->envFast)) sb->envFast = 0.0f;
+		if (!isfinite(sb->envSlow)) sb->envSlow = 0.0f;
 
 		float rawPunch = 0.0f;
 		if (sb->envFast > 0.002f)
 		{
 			rawPunch = sb_clampf((sb->envFast - sb->envSlow) / (sb->envSlow + 0.005f), 0.0f, 1.0f);
 		}
+		rawPunch *= sb->isKickGate;
 		sb->punchEnv += 0.015f * (rawPunch - sb->punchEnv);
-		if (!isfinite(sb->punchEnv))
-			sb->punchEnv = 0.0f;
+		if (!isfinite(sb->punchEnv)) sb->punchEnv = 0.0f;
 
 		// Sidechain envelope for unmasking
-		sb->envSub += (absLow - sb->envSub) * (absLow > sb->envSub ? sb->atkSubCoef : sb->relSubCoef);
-		if (!isfinite(sb->envSub))
-			sb->envSub = 0.0f;
+		sb->envSub += (absLowMono - sb->envSub) * (absLowMono > sb->envSub ? sb->atkSubCoef : sb->relSubCoef);
+		if (!isfinite(sb->envSub)) sb->envSub = 0.0f;
 
 		// Sub-density (upward) envelope
-		sb->envRms += (absLow - sb->envRms) * (absLow > sb->envRms ? sb->atkRms : sb->relRms);
-		if (!isfinite(sb->envRms))
-			sb->envRms = 0.0f;
+		sb->envRms += (absLowMono - sb->envRms) * (absLowMono > sb->envRms ? sb->atkRms : sb->relRms);
+		if (!isfinite(sb->envRms)) sb->envRms = 0.0f;
 		float targetDens = 1.0f;
 		if (sb->envRms > 0.015f)
 		{
@@ -685,18 +853,15 @@ void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 				sb_clampf((sb->envRms - 0.015f) / 0.03f, 0.0f, 1.0f);
 		}
 		sb->gDensSmooth += 0.003f * (targetDens - sb->gDensSmooth);
-		if (!isfinite(sb->gDensSmooth))
-			sb->gDensSmooth = 1.0f;
+		if (!isfinite(sb->gDensSmooth)) sb->gDensSmooth = 1.0f;
 
 		// Unmasking update every 32 samples
 		if (++sb->unmaskCounter >= 32)
 		{
 			sb->unmaskCounter = 0;
 			float excess = (sb->envSub - 0.02f) / 0.25f;
-			if (excess < 0.0f)
-				excess = 0.0f;
-			else if (excess > 1.0f)
-				excess = 1.0f;
+			if (excess < 0.0f) excess = 0.0f;
+			else if (excess > 1.0f) excess = 1.0f;
 			float targetDb = -4.2f * sb->unmaskCur * excess;
 			if (fabsf(targetDb - sb->lastUnmaskDb) > 0.05f)
 			{
@@ -714,7 +879,7 @@ void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 		if (++sb->shelfUpdateCnt >= 32)
 		{
 			sb->shelfUpdateCnt = 0;
-			float maxShelfDb = (sb->excursionTarget >= 45.0f) ? 4.0f : 10.5f;
+			float maxShelfDb = (sb->excursionTarget >= 45.0f) ? 4.0f : 7.5f;
 			float targetShelfDb = maxShelfDb * sb->subWeightCur;
 			if (fabsf(targetShelfDb - sb->lastShelfDb) > 0.05f)
 			{
@@ -724,63 +889,26 @@ void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 			}
 		}
 
-		// Zero-crossing bandpass on lowMono
-		float bp = 0.0f;
-		if (sb->subWeightCur > 0.001f)
+		// Tracked fundamental enhancer update
+		sb->trackedFc += 0.004f * (sb_clampf(sb->yinF0, 34.0f, 100.0f) - sb->trackedFc);
+		if (!isfinite(sb->trackedFc)) sb->trackedFc = 60.0f;
+		if (++sb->trackUpdateCnt >= 16)
 		{
-			float x = lowMono;
-			x = (float)sb_biquad_process(&sb->zcHp, (double)x);
-			bp = (float)sb_biquad_process(&sb->zcLp, (double)x);
-		}
-		float abp = fabsf(bp);
-
-		// envBp follower
-		if (sb->samplesSinceZc > fs * 0.15f || sb->envBp < 0.005f)
-			sb->zcArmed = 0;
-		sb->envBp += ((abp > sb->envBp) ? 0.004f : 0.0005f) * (abp - sb->envBp);
-		if (!isfinite(sb->envBp))
-			sb->envBp = 0.0f;
-
-		// zero crossing detection
-		if (sb->prevBp <= 0.0f && bp > 0.0f && sb->envBp > 0.01f)
-		{
-			float mu = -sb->prevBp / (bp - sb->prevBp + 1e-12f);
-			if (sb->zcArmed)
+			sb->trackUpdateCnt = 0;
+			float targetTrackDb = 6.0f * sb->subWeightCur * sb->bassPitchConf * sb->isVoiceGate;
+			if (targetTrackDb < 0.05f) targetTrackDb = 0.0f;
+			if (sb->excursionTarget >= 45.0f) targetTrackDb *= 0.5f;
+			if (fabsf(sb->trackedFc - sb->lastTrackFc) > 0.3f || fabsf(targetTrackDb - sb->lastTrackDb) > 0.05f)
 			{
-				float period = sb->samplesSinceZc + mu;
-				if (period > 0.0f)
-				{
-					float fNew = fs / period;
-					if (fNew >= 38.0f && fNew <= 125.0f)
-					{
-						float err = fabsf(fNew - sb->f0Inst) / fmaxf(sb->f0Inst, 1.0f);
-						sb->zcConf += 0.25f * (((err < 0.15f) ? 1.0f : 0.0f) - sb->zcConf);
-						sb->f0Inst = fNew;
-					}
-				}
+				sb->lastTrackFc = sb->trackedFc;
+				sb->lastTrackDb = targetTrackDb;
+				sb_calc_peaking(&sb->trackL, (double)fs, (double)sb->trackedFc, 1.8, (double)targetTrackDb);
+				sb_calc_peaking(&sb->trackR, (double)fs, (double)sb->trackedFc, 1.8, (double)targetTrackDb);
 			}
-			sb->zcArmed = 1;
-			sb->samplesSinceZc = 1.0f - mu;
+			double w0 = 2.0 * SB_PI * (0.5 * (double)sb->yinF0) / (double)fs;
+			sb->yinSubOsc.cosW = cos(w0);
+			sb->yinSubOsc.sinW = sin(w0);
 		}
-		else
-		{
-			sb->samplesSinceZc += 1.0f;
-			if (sb->samplesSinceZc > fs)
-				sb->samplesSinceZc = fs;
-		}
-		sb->prevBp = bp;
-
-		sb->f0Smooth += 0.005f * (sb->f0Inst - sb->f0Smooth);
-		if (!isfinite(sb->f0Smooth))
-			sb->f0Smooth = 60.0f;
-
-		sb->phSub += 2.0f * SB_PI * (0.5f * sb->f0Smooth) / fs;
-		if (sb->phSub > 2.0f * SB_PI)
-			sb->phSub -= 2.0f * SB_PI;
-
-		float zcSubOsc = 0.0f;
-		if (sb->f0Smooth >= 46.0f && sb->excursionTarget < 45.0f)
-			zcSubOsc = 0.55f * sb->envBp * sb->zcConf * sinf(sb->phSub);
 
 		// Pitch tracker: decimate lowMono to ~6000 Hz
 		if (++sb->decimCounter >= sb->decimFactor)
@@ -790,6 +918,12 @@ void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 			sb->ringPos++;
 			if (sb->ringPos >= SB_FFT_N)
 				sb->ringPos = 0;
+			if (++sb->yinCounter >= 32)
+			{
+				sb->yinCounter = 0;
+				if (sb->envRms > 0.003f && (sb->subWeightCur > 0.001f || sb->harmonicsCur > 0.001f))
+					sb_run_yin(sb);
+			}
 			if (++sb->hopCounter >= SB_HOP)
 			{
 				sb->hopCounter = 0;
@@ -849,15 +983,31 @@ void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 
 			float gateTarget = (sl->freq >= 50.0f && sb->excursionTarget < 45.0f) ? 1.0f : 0.0f;
 			sl->subGate += (gateTarget - sl->subGate) * slotAlpha;
-			if (!isfinite(sl->subGate))
-				sl->subGate = 0.0f;
+			if (!isfinite(sl->subGate)) sl->subGate = 0.0f;
 
-			harmSig += 0.38f * sl->ampSmooth * (float)sl->h2.im
-				+ 0.16f * sl->ampSmooth * (float)sl->h3.im;
-			subSig += 0.22f * sl->ampSmooth * (float)sl->sub.im * sl->subGate;
+			float slotSubRoof = sb_clampf((100.0f - sl->freqSmooth) / 15.0f, 0.0f, 1.0f);
+			harmSig += (0.38f * sl->ampSmooth * (float)sl->h2.im + 0.16f * sl->ampSmooth * (float)sl->h3.im) * sb->isVoiceGate;
+			subSig += 0.22f * sl->ampSmooth * (float)sl->sub.im * sl->subGate * slotSubRoof;
 		}
 
-		float combinedSubSig = zcSubOsc + (1.0f - sb->zcConf) * (0.65f * subSig);
+		// YIN governed sub-octave
+		sb_osc_advance(&sb->yinSubOsc);
+		// renorm yinSubOsc periodically
+
+		if (sb->trackUpdateCnt == 0)
+			sb_osc_renorm(&sb->yinSubOsc);
+
+		float yinSubAmp = sb->envTrueBass * 1.4f;
+		float yinSubVal = yinSubAmp * (float)sb->yinSubOsc.im;
+
+		float yinWeight = 0.0f;
+		if (sb->yinF0 >= 46.0f && sb->excursionTarget < 45.0f)
+			yinWeight = sb->bassPitchConf * sb->isVoiceGate;
+
+		float subRoof = sb_clampf((100.0f - sb->yinF0) / 15.0f, 0.0f, 1.0f);
+
+		float combinedSubSig = yinWeight * subRoof * 0.65f * yinSubVal
+			+ (1.0f - sb->bassPitchConf) * sb->isVoiceGate * 0.65f * subSig;
 
 		// Excursion guard HPF update every 16 samples
 		if (++sb->excursionCounter >= 16)
@@ -890,10 +1040,15 @@ void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 
 		// boostedLow calculation
 		float gainMul = 1.0f + 1.25f * sb->punchCur * sb->punchEnv;
-		float boostedLowL = (float)sb_biquad_process(&sb->subShelfL, (double)(lowL * sb->gDensSmooth * gainMul));
-		boostedLowL += sb->subWeightCur * combinedSubSig;
-		float boostedLowR = (float)sb_biquad_process(&sb->subShelfR, (double)(lowR * sb->gDensSmooth * gainMul));
-		boostedLowR += sb->subWeightCur * combinedSubSig;
+		float baseL = lowL * sb->gDensSmooth * gainMul;
+		baseL = (float)sb_biquad_process(&sb->subShelfL, (double)baseL);
+		baseL = (float)sb_biquad_process(&sb->trackL, (double)baseL);
+		float boostedLowL = baseL + sb->subWeightCur * combinedSubSig;
+
+		float baseR = lowR * sb->gDensSmooth * gainMul;
+		baseR = (float)sb_biquad_process(&sb->subShelfR, (double)baseR);
+		baseR = (float)sb_biquad_process(&sb->trackR, (double)baseR);
+		float boostedLowR = baseR + sb->subWeightCur * combinedSubSig;
 
 		// elliptic sub-mono side HPF
 		if (sb->subWeightCur > 0.001f || sb->punchCur > 0.001f)
@@ -934,18 +1089,15 @@ void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 				sb->envLim += sb->atkLim * (pk - sb->envLim);
 			else
 				sb->envLim *= sb->relLim;
-			if (!isfinite(sb->envLim))
-				sb->envLim = 0.0f;
+			if (!isfinite(sb->envLim)) sb->envLim = 0.0f;
 			float gt;
 			if (sb->envLim > 0.48f)
 				gt = (0.48f + (sb->envLim - 0.48f) / (1.0f + (sb->envLim - 0.48f) * 4.2f)) / sb->envLim;
 			else
 				gt = 1.0f;
-			if (!isfinite(gt))
-				gt = 1.0f;
+			if (!isfinite(gt)) gt = 1.0f;
 			sb->gLimSmooth += 0.025f * (gt - sb->gLimSmooth);
-			if (!isfinite(sb->gLimSmooth))
-				sb->gLimSmooth = 1.0f;
+			if (!isfinite(sb->gLimSmooth)) sb->gLimSmooth = 1.0f;
 		}
 
 		dLowL *= sb->gLimSmooth;

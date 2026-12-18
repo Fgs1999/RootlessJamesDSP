@@ -7,6 +7,8 @@
 #define SB_FFT_N 1024
 #define SB_HOP 64
 #define SB_NUM_SLOTS 2
+#define SB_YIN_W 200
+#define SB_YIN_MAX_TAU 240
 
 typedef struct
 {
@@ -54,6 +56,12 @@ typedef struct
 	float atkSlowCoef, relSlowCoef;
 	float atkSubCoef, relSubCoef;
 
+	float atkRms, relRms;
+	float atkLim, relLim;
+
+	float vgCoef; // voice gate ~15 ms
+	float kgCoef; // kick gate ~8 ms
+
 	// Crossover LR4 biquads: [channel][stage]
 	SBBiquad lp[2][2];
 	SBBiquad hp[2][2];
@@ -71,18 +79,25 @@ typedef struct
 	int shelfUpdateCnt;
 
 	// Sub-density (upward compression) envelopes
-	float envRms, gDensSmooth, atkRms, relRms;
+	float envRms, gDensSmooth;
 
-	// Zero-crossing hybrid sub-octave tracker
-	SBBiquad zcHp, zcLp;
-	float prevBp, envBp, samplesSinceZc, f0Inst, f0Smooth, zcConf, phSub;
-	int zcArmed;
+	// Tracked fundamental enhancer
+	SBBiquad trackL, trackR;
+	float trackedFc, lastTrackFc, lastTrackDb;
+	int trackUpdateCnt;
+
+	// Analysis biquads for anti-voice / anti-snare gates
+	SBBiquad tbHp, tbLp;   // true bass 30-95 Hz
+	SBBiquad vmBp;          // voice mid ~260 Hz
+	SBBiquad snHp;          // snap > 1.6 kHz
+	float envTrueBass, envVoiceMid, envTrueBassFast, envSnapFast;
+	float isVoiceGate, isKickGate;
 
 	// Elliptic sub-mono side HPF
 	SBBiquad sideHpf;
 
 	// Low lookahead limiter
-	float envLim, gLimSmooth, atkLim, relLim;
+	float envLim, gLimSmooth;
 
 	// Lookahead delay buffers: 4 * delayLen floats
 	float *delayBuf;
@@ -97,7 +112,13 @@ typedef struct
 	float telemetryPunch;
 	float telemetryUnmaskDb;
 
-	// Pitch tracker
+	// YIN pitch tracker
+	float yinF0;
+	float bassPitchConf;
+	int yinCounter;
+	SBOsc yinSubOsc;
+
+	// Pitch tracker (STFT)
 	int decimFactor;
 	int decimCounter;
 	float fsSub;
