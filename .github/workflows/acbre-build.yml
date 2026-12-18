@@ -144,8 +144,8 @@ jobs:
             unzip -l "${APK}" > /tmp/apk_list.txt
             grep -q "lib/${abi}/libjamesdsp.so" /tmp/apk_list.txt
             grep -q "lib/${abi}/libjamesdsp-wrapper.so" /tmp/apk_list.txt
-            test -n "$(find app/.cxx -path "*/${abi}/*" -name "libacbre.a" -print -quit)" || {
-              echo "Missing libacbre.a for ${abi}"
+            test -n "$(find app/.cxx -path "*/${abi}/*" -name "libacbre.so" -print -quit)" || {
+              echo "Missing libacbre.so for ${abi}"
               exit 1
             }
             echo "Verified ${abi}: ${APK}"
