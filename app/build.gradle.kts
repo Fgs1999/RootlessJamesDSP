@@ -35,6 +35,7 @@ android {
 
         externalNativeBuild {
             cmake {
+                targets.addAll(listOf("jamesdsp", "jamesdsp-wrapper", "acbre"))
                 arguments.addAll(listOf("-DANDROID_ARM_NEON=ON"))
                 cFlags.add("-std=gnu11 -Wno-incompatible-pointer-types -Wno-implicit-int -Wno-implicit-function-declaration")
             }

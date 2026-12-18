@@ -58,7 +58,11 @@ Hallazgos relevantes:
 
 La primera ejecución del workflow falló en el paso `android-actions/setup-android@v3`, antes de compilar: la acción intenta ejecutar `sdkmanager tools`, paquete que ya no existe en el repositorio actual (runner Ubuntu 26.04 con cmdline-tools 20.0). Se eliminó esa acción y se usa directamente el `sdkmanager` preinstalado del runner con `--sdk_root`, instalando `platform-tools`, `platforms;android-35`, `build-tools;35.0.0`, `cmake;3.22.1` y `ndk;27.0.12077973`. No se alcanzó la compilación; las ABI siguen sin verificar.
 
-### A.5 Validación pendiente (punto de parada)
+### A.5 Corrección tras la segunda ejecución de Actions (2026-12-18)
+
+La segunda ejecución compiló `assembleRootlessFullRelease` y generó los 5 APK (4 ABI + universal), pero el paso de verificación falló con `Missing libacbre.a for armeabi-v7a`. Causa: Gradle/AGP solo compila por defecto bibliotecas compartidas y ejecutables; el target estático `acbre` no se construía al no estar enlazado. Se añadió `acbre` a `externalNativeBuild.cmake.targets` junto a `jamesdsp` y `jamesdsp-wrapper`, sin enlazarlo todavía. Pendiente nueva ejecución para verificar `libacbre.a` en las 4 ABI y los APK Debug.
+
+### A.6 Validación pendiente (punto de parada)
 
 El usuario debe ejecutar manualmente el workflow **ACBRE Build (BassProcesor)** desde la rama `BassProcesor`, idealmente con `build_type = both`. Para que Actions pueda ejecutar la rama, primero debe publicarla con autorización explícita:
 
