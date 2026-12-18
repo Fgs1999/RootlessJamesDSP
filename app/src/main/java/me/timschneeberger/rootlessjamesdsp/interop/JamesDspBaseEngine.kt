@@ -124,6 +124,14 @@ abstract class JamesDspBaseEngine(val context: Context, val callbacks: JamesDspW
             val convolverWetMix = cache.get(R.string.key_convolver_wet_mix, 1f)
             val convolverWetGain = cache.get(R.string.key_convolver_wet_gain, 0f)
 
+            cache.select(Constants.PREF_SPECTRAL_BASS)
+            val spectralBassEnabled = cache.get(R.string.key_spectral_bass_enable, false)
+            val spectralBassPunch = cache.get(R.string.key_spectral_bass_punch, 45f) / 100f
+            val spectralBassSubWeight = cache.get(R.string.key_spectral_bass_sub_weight, 35f) / 100f
+            val spectralBassUnmask = cache.get(R.string.key_spectral_bass_unmask, 50f) / 100f
+            val spectralBassHarmonics = cache.get(R.string.key_spectral_bass_harmonics, 20f) / 100f
+            val spectralBassExcursion = cache.get(R.string.key_spectral_bass_excursion, "0").toFloatOrNull() ?: 0f
+
             val targets = cache.changedNamespaces.toTypedArray() + (forceUpdateNamespaces ?: arrayOf())
             targets.forEach {
                 Timber.i("Committing new changes in namespace '$it'")
@@ -153,6 +161,14 @@ abstract class JamesDspBaseEngine(val context: Context, val callbacks: JamesDspW
                         setConvolver(convolverEnabled, selectedFile, convolverMode, convolverAdvImp) and
                         setConvolverWetControl(convolverWetMix, convolverWetGain)
                     }
+                    Constants.PREF_SPECTRAL_BASS -> setSpectralBass(
+                        spectralBassEnabled,
+                        spectralBassPunch,
+                        spectralBassSubWeight,
+                        spectralBassUnmask,
+                        spectralBassHarmonics,
+                        spectralBassExcursion,
+                    )
                     else -> true
                 }
 
@@ -393,6 +409,17 @@ abstract class JamesDspBaseEngine(val context: Context, val callbacks: JamesDspW
         } ?: false
     }
 
+    fun setSpectralBass(
+        enabled: Boolean,
+        punch: Float,
+        subWeight: Float,
+        unmask: Float,
+        harmonics: Float,
+        excursionCutoffHz: Float,
+    ): Boolean {
+        return setSpectralBassInternal(enabled, punch, subWeight, unmask, harmonics, excursionCutoffHz)
+    }
+
     private fun safeFileReader(path: String) =
         try { FileReader(path) }
         catch (ex: FileNotFoundException) {
@@ -426,6 +453,14 @@ abstract class JamesDspBaseEngine(val context: Context, val callbacks: JamesDspW
     ): Boolean
     protected abstract fun setGraphicEqInternal(enable: Boolean, bands: String): Boolean
     protected abstract fun setLiveprogInternal(enable: Boolean, name: String, script: String): Boolean
+    protected abstract fun setSpectralBassInternal(
+        enabled: Boolean,
+        punch: Float,
+        subWeight: Float,
+        unmask: Float,
+        harmonics: Float,
+        excursionCutoffHz: Float,
+    ): Boolean
 
     // Feature support
     abstract fun supportsEelVmAccess(): Boolean

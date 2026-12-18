@@ -54,6 +54,10 @@ class DspFragment : Fragment() {
                     R.xml.dsp_convolver_preferences
                 ))
             .replace(
+                R.id.card_spectral_bass, PreferenceGroupFragment.newInstance(Constants.PREF_SPECTRAL_BASS,
+                    R.xml.dsp_spectral_bass_preferences
+                ))
+            .replace(
                 R.id.card_liveprog, PreferenceGroupFragment.newInstance(Constants.PREF_LIVEPROG,
                     R.xml.dsp_liveprog_preferences
                 ))

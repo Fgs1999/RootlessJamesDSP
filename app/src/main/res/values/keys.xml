@@ -96,6 +96,13 @@
     <string name="key_bass_enable" translatable="false">bass_enable</string>
     <string name="key_bass_max_gain" translatable="false">bass_max_gain</string>
 
+    <string name="key_spectral_bass_enable" translatable="false">spectral_bass_enable</string>
+    <string name="key_spectral_bass_punch" translatable="false">spectral_bass_punch</string>
+    <string name="key_spectral_bass_sub_weight" translatable="false">spectral_bass_sub_weight</string>
+    <string name="key_spectral_bass_unmask" translatable="false">spectral_bass_unmask</string>
+    <string name="key_spectral_bass_harmonics" translatable="false">spectral_bass_harmonics</string>
+    <string name="key_spectral_bass_excursion" translatable="false">spectral_bass_excursion</string>
+
     <string name="key_eq_enable" translatable="false">eq_enable</string>
     <string name="key_eq_bands" translatable="false">eq_bands</string>
     <string name="key_eq_filter_type" translatable="false">eq_filter_type</string>

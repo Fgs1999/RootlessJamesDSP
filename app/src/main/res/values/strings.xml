@@ -163,6 +163,13 @@
     <string name="bass_enable">Dynamic bass boost</string>
     <string name="bass_max_gain">Maximum gain</string>
 
+    <string name="spectral_bass_enable">Spectral Bass</string>
+    <string name="spectral_bass_punch">Punch</string>
+    <string name="spectral_bass_sub_weight">Sub weight</string>
+    <string name="spectral_bass_unmask">Clarity (anti-mud)</string>
+    <string name="spectral_bass_harmonics">Harmonics</string>
+    <string name="spectral_bass_excursion">Excursion guard</string>
+
     <string name="reverb_enable">Virtual room effect</string>
     <string name="reverb_room_type">Room type</string>
     <string name="reverb_preset_default">Default</string>

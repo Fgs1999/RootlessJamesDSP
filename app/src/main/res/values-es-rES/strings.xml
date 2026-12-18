@@ -108,6 +108,13 @@
     <string name="geq_nodes">Respuesta de magnitud</string>
     <string name="bass_enable">Refuerzo de bajo dinámico</string>
     <string name="bass_max_gain">Ganancia máxima</string>
+
+    <string name="spectral_bass_enable">Bajos espectrales</string>
+    <string name="spectral_bass_punch">Punch</string>
+    <string name="spectral_bass_sub_weight">Peso del sub</string>
+    <string name="spectral_bass_unmask">Claridad / Anti-barro</string>
+    <string name="spectral_bass_harmonics">Armónicos</string>
+    <string name="spectral_bass_excursion">Guardia de excursión</string>
     <string name="reverb_enable">Efecto de sala virtual</string>
     <string name="reverb_room_type">Tipo de sala</string>
     <string name="reverb_preset_default">Defecto</string>

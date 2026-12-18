@@ -167,6 +167,17 @@ class JamesDspLocalEngine(context: Context, callbacks: JamesDspWrapper.JamesDspC
         return JamesDspWrapper.setLiveprog(handle, enable, name, script)
     }
 
+    override fun setSpectralBassInternal(
+        enabled: Boolean,
+        punch: Float,
+        subWeight: Float,
+        unmask: Float,
+        harmonics: Float,
+        excursionCutoffHz: Float,
+    ): Boolean {
+        return JamesDspWrapper.setSpectralBass(handle, enabled, punch, subWeight, unmask, harmonics, excursionCutoffHz)
+    }
+
     // Feature support
     override fun supportsEelVmAccess(): Boolean { return true }
     override fun supportsCustomCrossfeed(): Boolean { return true }

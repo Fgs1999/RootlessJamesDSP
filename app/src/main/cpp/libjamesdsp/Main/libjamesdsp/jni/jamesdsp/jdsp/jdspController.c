@@ -417,6 +417,9 @@ void JamesDSPProcess(JamesDSPLib *jdsp, size_t n)
 		if (dry0) free(dry0);
 		if (dry1) free(dry1);
 	}
+	// Spectral bass
+	if (jdsp->spectralBassEnabled)
+		SpectralBassProcess(&jdsp->spectralBass, jdsp->tmpBuffer[0], jdsp->tmpBuffer[1], n);
 	// Viper DDC
 	if (jdsp->ddcEnabled)
 		DDCProcess(jdsp, n);
@@ -509,6 +512,9 @@ void JamesDSPProcessCheckBenchmarkReady(JamesDSPLib *jdsp, size_t n)
 		if (dry0) free(dry0);
 		if (dry1) free(dry1);
 	}
+	// Spectral bass
+	if (jdsp->spectralBassEnabled)
+		SpectralBassProcess(&jdsp->spectralBass, jdsp->tmpBuffer[0], jdsp->tmpBuffer[1], n);
 	// Viper DDC
 	if (jdsp->ddcEnabled)
 		DDCProcess(jdsp, n);
@@ -1233,6 +1239,8 @@ void JamesDSPInit(JamesDSPLib *jdsp, int n, float sample_rate)
 	CompressorDisable(jdsp);
 	BassBoostConstructor(jdsp);
 	BassBoostDisable(jdsp);
+	SpectralBassInit(&jdsp->spectralBass, jdsp->fs);
+	jdsp->spectralBassEnabled = 0;
 	ReverbDisable(jdsp);
 	StereoEnhancementConstructor(jdsp);
 	StereoEnhancementDisable(jdsp);
@@ -1343,6 +1351,7 @@ void JamesDSPSetSampleRate(JamesDSPLib *jdsp, float new_sample_rate, int forceRe
 		jdsp->fs = jdsp->trueSampleRate;
 	}
 	JamesDSPRefreshBlob(jdsp, jdsp->fs);
+	SpectralBassSetSampleRate(&jdsp->spectralBass, jdsp->fs);
 	if (forceRefresh)
 	{
 		BassBoostSetParam(jdsp, jdsp->dbb.maxGain);
@@ -1371,6 +1380,7 @@ void JamesDSPFree(JamesDSPLib *jdsp)
 	Convolver1DDestructor(jdsp);
 	ArbitraryResponseEqualizerDestructor(jdsp);
 	MultimodalEqualizerDestructor(jdsp);
+	SpectralBassFree(&jdsp->spectralBass);
 	if (jdsp->tmpBuffer[0])
 		free(jdsp->tmpBuffer[0]);
 	int i;

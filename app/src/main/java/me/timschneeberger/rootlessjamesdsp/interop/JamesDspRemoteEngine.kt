@@ -278,6 +278,17 @@ class JamesDspRemoteEngine(
         return effect.setParameter(1213, enable.toShort()) == AudioEffect.SUCCESS
     }
 
+    override fun setSpectralBassInternal(
+        enabled: Boolean,
+        punch: Float,
+        subWeight: Float,
+        unmask: Float,
+        harmonics: Float,
+        excursionCutoffHz: Float,
+    ): Boolean {
+        return false
+    }
+
     // Feature support
     override fun supportsEelVmAccess(): Boolean { return false }
     override fun supportsCustomCrossfeed(): Boolean { return false }

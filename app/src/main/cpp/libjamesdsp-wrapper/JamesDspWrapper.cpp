@@ -612,6 +612,28 @@ Java_me_timschneeberger_rootlessjamesdsp_interop_JamesDspWrapper_setBassBoost(JN
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
+Java_me_timschneeberger_rootlessjamesdsp_interop_JamesDspWrapper_setSpectralBass(JNIEnv *env, jobject obj, jlong self,
+                                                                               jboolean enabled, jfloat punch, jfloat subWeight,
+                                                                               jfloat unmask, jfloat harmonics, jfloat excursionCutoffHz)
+{
+    DECLARE_DSP_B
+    jdsp_lock(dsp);
+    if(enabled)
+    {
+        SpectralBassSetParams(&dsp->spectralBass, punch, subWeight, unmask, harmonics, excursionCutoffHz);
+        if(!dsp->spectralBassEnabled)
+            SpectralBassReset(&dsp->spectralBass);
+        dsp->spectralBassEnabled = 1;
+    }
+    else
+    {
+        dsp->spectralBassEnabled = 0;
+    }
+    jdsp_unlock(dsp);
+    return true;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
 Java_me_timschneeberger_rootlessjamesdsp_interop_JamesDspWrapper_setStereoEnhancement(JNIEnv *env, jobject obj, jlong self,
                                                                                      jboolean enable, jfloat level)
 {

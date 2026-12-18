@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string-array name="spectral_bass_excursion" translatable="false">
+        <item>Apagado (Hi-Fi)</item>
+        <item>45 Hz (IEMs)</item>
+        <item>65 Hz (Earbuds / Bocina)</item>
+        <item>85 Hz (Altavoz de teléfono)</item>
+        <item>100 Hz (Mini altavoz)</item>
+    </string-array>
+
+    <string-array name="spectral_bass_excursion_values" translatable="false">
+        <item>0</item>
+        <item>45</item>
+        <item>65</item>
+        <item>85</item>
+        <item>100</item>
+    </string-array>
+</resources>

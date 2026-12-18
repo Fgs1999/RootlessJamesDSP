@@ -419,4 +419,19 @@
         <item>spl0</item>
         <item>spl1</item>
     </string-array>
+    <string-array name="spectral_bass_excursion" translatable="false">
+        <item>Off (Hi-Fi)</item>
+        <item>45 Hz (IEMs)</item>
+        <item>65 Hz (Earbuds / Portable)</item>
+        <item>85 Hz (Phone Speaker)</item>
+        <item>100 Hz (Mini Speaker)</item>
+    </string-array>
+
+    <string-array name="spectral_bass_excursion_values" translatable="false">
+        <item>0</item>
+        <item>45</item>
+        <item>65</item>
+        <item>85</item>
+        <item>100</item>
+    </string-array>
 </resources>

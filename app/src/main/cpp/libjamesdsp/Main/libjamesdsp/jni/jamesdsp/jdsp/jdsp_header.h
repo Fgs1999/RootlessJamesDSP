@@ -9,6 +9,7 @@
 #include "Effects/eel2/numericSys/FilterDesign/fdesign.h"
 #include "Effects/eel2/eelCommon.h"
 #include "generalDSP/ArbFIRGen.h"
+#include "Effects/spectralBass.h"
 #define MAX_BENCHMARK (10)
 // Misc
 extern double mapVal(double x, double in_min, double in_max, double out_min, double out_max);
@@ -514,6 +515,9 @@ typedef struct dspsys
 	// Bass boost
 	int bassBoostEnabled;
 	DBB dbb;
+	// Spectral bass
+	int spectralBassEnabled;
+	SpectralBass spectralBass;
 	// Equalizer
 	int equalizerEnabled, equalizerForceRefresh;
 	MultimodalEQ mEQ;
