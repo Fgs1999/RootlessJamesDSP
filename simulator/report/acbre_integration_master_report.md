@@ -54,7 +54,11 @@ Hallazgos relevantes:
 - El build Release del flavor `full` puede ejecutar la tarea de subida de símbolos de Crashlytics (`uploadCrashlyticsSymbolFileRootlessFullRelease`) por el hook `afterEvaluate`. Si GitHub Actions falla en esa tarea sin credenciales de Firebase, se analizará el log y se corregirá sin tocar la lógica DSP.
 - No se validó el workflow en GitHub Actions todavía. El resultado real se registrará al recibir logs y artefactos.
 
-### A.4 Validación pendiente (punto de parada)
+### A.4 Corrección tras la primera ejecución de Actions (2026-12-18)
+
+La primera ejecución del workflow falló en el paso `android-actions/setup-android@v3`, antes de compilar: la acción intenta ejecutar `sdkmanager tools`, paquete que ya no existe en el repositorio actual (runner Ubuntu 26.04 con cmdline-tools 20.0). Se eliminó esa acción y se usa directamente el `sdkmanager` preinstalado del runner con `--sdk_root`, instalando `platform-tools`, `platforms;android-35`, `build-tools;35.0.0`, `cmake;3.22.1` y `ndk;27.0.12077973`. No se alcanzó la compilación; las ABI siguen sin verificar.
+
+### A.5 Validación pendiente (punto de parada)
 
 El usuario debe ejecutar manualmente el workflow **ACBRE Build (BassProcesor)** desde la rama `BassProcesor`, idealmente con `build_type = both`. Para que Actions pueda ejecutar la rama, primero debe publicarla con autorización explícita:
 
