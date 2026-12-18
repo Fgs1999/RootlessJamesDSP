@@ -86,7 +86,7 @@ Hasta recibir evidencia real de Actions, las ABI `armeabi-v7a`, `arm64-v8a`, `x8
 |---|---|---|
 | A — Infraestructura Android y GitHub Actions | Infraestructura preparada; pendiente de compilación del usuario | Ver arriba |
 | B — Puente JNI | No iniciada | Bloqueada por validación de Etapa A |
-| C — Integración en flujo real de audio | No iniciada | — |
+| C — Integración en flujo real de audio | Implementada (Etapa C) | Llamada a `AcbreWrapper.process()` por bloque en la ruta local de audio (float), con `fs` y `blockSize` reales; ciclo de vida alloc/initialize/prepare/free en el servicio |
 | D — Motor DSP ACBRE v2.0 | No iniciada | Solo esqueleto bypass |
 | E — Coordinación y mapeo de parámetros | No iniciada | Contrato de configuración ya definido en esqueleto |
 | F — Interfaz Android | No iniciada | — |

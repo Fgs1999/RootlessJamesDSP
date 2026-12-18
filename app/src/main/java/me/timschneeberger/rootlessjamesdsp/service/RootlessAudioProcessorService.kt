@@ -31,6 +31,7 @@ import kotlinx.coroutines.SupervisorJob
 import me.timschneeberger.rootlessjamesdsp.BuildConfig
 import me.timschneeberger.rootlessjamesdsp.R
 import me.timschneeberger.rootlessjamesdsp.flavor.CrashlyticsImpl
+import me.timschneeberger.rootlessjamesdsp.interop.AcbreWrapper
 import me.timschneeberger.rootlessjamesdsp.interop.JamesDspLocalEngine
 import me.timschneeberger.rootlessjamesdsp.interop.ProcessorMessageHandler
 import me.timschneeberger.rootlessjamesdsp.model.IEffectSession
@@ -80,6 +81,7 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
     private var recreateRecorderRequested = false
     private var recorderThread: Thread? = null
     private lateinit var engine: JamesDspLocalEngine
+    private var acbreHandle: Long = 0L
     private val isRunning: Boolean
         get() = recorderThread != null
 
@@ -228,6 +230,12 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
         // Stop recording and release engine
         stopRecording()
         engine.close()
+
+        // Release ACBRE engine
+        if (acbreHandle != 0L) {
+            AcbreWrapper.free(acbreHandle)
+            acbreHandle = 0L
+        }
 
         // Stop foreground service
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -479,6 +487,13 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
             engine.sampleRate = sampleRate.toFloat()
         }
 
+        // ACBRE engine lifecycle (Etapa C): allocate/prepare per recording session
+        if (acbreHandle == 0L) {
+            acbreHandle = AcbreWrapper.alloc()
+            AcbreWrapper.initialize(acbreHandle)
+        }
+        AcbreWrapper.prepare(acbreHandle, sampleRate, bufferFrames, 2, 0)
+
         // TODO Move all audio-related code to C++
         recorderThread = Thread {
             try {
@@ -498,6 +513,8 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
                 val shortOutBuffer = if (encoding == AudioEncoding.PcmShort) ShortArray(bufferSize) else null
                 val floatBuffer = if (encoding != AudioEncoding.PcmShort) FloatArray(bufferSize) else null
                 val floatOutBuffer = if (encoding != AudioEncoding.PcmShort) FloatArray(bufferSize) else null
+                val acbreL = if (encoding != AudioEncoding.PcmShort) FloatArray(bufferFrames) else null
+                val acbreR = if (encoding != AudioEncoding.PcmShort) FloatArray(bufferFrames) else null
                 while (!isProcessorDisposing) {
                     if(recreateRecorderRequested) {
                         recreateRecorderRequested = false
@@ -578,6 +595,19 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
                         if (validSamples == 0)
                             continue
                         engine.processFloat(input, output, 0, validSamples)
+                        // ACBRE per-block processing (Etapa C) on deinterleaved stereo floats
+                        if (acbreHandle != 0L && acbreL != null && acbreR != null) {
+                            val frames = validSamples / 2
+                            for (i in 0 until frames) {
+                                acbreL[i] = output[i * 2]
+                                acbreR[i] = output[i * 2 + 1]
+                            }
+                            AcbreWrapper.process(acbreHandle, acbreL, acbreR, acbreL, acbreR, frames, sampleRate, 2)
+                            for (i in 0 until frames) {
+                                output[i * 2] = acbreL[i]
+                                output[i * 2 + 1] = acbreR[i]
+                            }
+                        }
                         writeAll(track, output, validSamples)
                     }
                 }
