@@ -65,6 +65,25 @@ typedef struct
 	float lastExcCoeffHz;
 	int excursionCounter;
 
+	// Deep sub-shelf
+	SBBiquad subShelfL, subShelfR;
+	float lastShelfDb;
+	int shelfUpdateCnt;
+
+	// Sub-density (upward compression) envelopes
+	float envRms, gDensSmooth, atkRms, relRms;
+
+	// Zero-crossing hybrid sub-octave tracker
+	SBBiquad zcHp, zcLp;
+	float prevBp, envBp, samplesSinceZc, f0Inst, f0Smooth, zcConf, phSub;
+	int zcArmed;
+
+	// Elliptic sub-mono side HPF
+	SBBiquad sideHpf;
+
+	// Low lookahead limiter
+	float envLim, gLimSmooth, atkLim, relLim;
+
 	// Lookahead delay buffers: 4 * delayLen floats
 	float *delayBuf;
 	size_t delayLen;

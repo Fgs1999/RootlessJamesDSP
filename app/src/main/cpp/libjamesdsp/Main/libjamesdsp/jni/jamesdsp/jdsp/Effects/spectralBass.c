@@ -19,6 +19,17 @@ static inline float sb_sanitize_f(float x)
 	return x;
 }
 
+static inline float sb_clampf(float x, float lo, float hi)
+{
+	if (!isfinite(x))
+		return lo;
+	if (x < lo)
+		return lo;
+	if (x > hi)
+		return hi;
+	return x;
+}
+
 static inline float sb_clamp_param(float x, float lo, float hi)
 {
 	if (!isfinite(x))
@@ -128,6 +139,43 @@ static void sb_calc_peaking(SBBiquad *q, double fs, double fc, double Q, double 
 	q->a2 = (1.0 - alpha / A) / a0;
 }
 
+static void sb_biquad_low_shelf(SBBiquad *q, double fc, double slope, double gainDb, double fs)
+{
+	if (!isfinite(gainDb) || fabs(gainDb) < 1e-4)
+	{
+		q->b0 = 1.0;
+		q->b1 = 0.0;
+		q->b2 = 0.0;
+		q->a1 = 0.0;
+		q->a2 = 0.0;
+		return;
+	}
+	if (fc < 10.0)
+		fc = 10.0;
+	if (fc > fs * 0.45)
+		fc = fs * 0.45;
+	if (slope < 0.1)
+		slope = 0.1;
+	double A = pow(10.0, gainDb / 40.0);
+	double w0 = 2.0 * SB_PI * fc / fs;
+	double cs = cos(w0);
+	double sn = sin(w0);
+	double S = slope;
+	double alpha = sn / 2.0 * sqrt((A + 1.0 / A) * (1.0 / S - 1.0) + 2.0);
+	double sqA = sqrt(A);
+	double b0 = A * ((A + 1.0) - (A - 1.0) * cs + 2.0 * sqA * alpha);
+	double b1 = 2.0 * A * ((A - 1.0) - (A + 1.0) * cs);
+	double b2 = A * ((A + 1.0) - (A - 1.0) * cs - 2.0 * sqA * alpha);
+	double a0 = (A + 1.0) + (A - 1.0) * cs + 2.0 * sqA * alpha;
+	double a1 = -2.0 * ((A - 1.0) + (A + 1.0) * cs);
+	double a2 = (A + 1.0) + (A - 1.0) * cs - 2.0 * sqA * alpha;
+	q->b0 = b0 / a0;
+	q->b1 = b1 / a0;
+	q->b2 = b2 / a0;
+	q->a1 = a1 / a0;
+	q->a2 = a2 / a0;
+}
+
 static inline void sb_osc_advance(SBOsc *o)
 {
 	double nr = o->re * o->cosW - o->im * o->sinW;
@@ -163,11 +211,16 @@ static void sb_update_derived(SpectralBass *sb)
 	sb->paramAlpha = (float)(1.0 - exp(-1.0 / (0.020 * fs)));
 	sb->slotAlpha = (float)(1.0 - exp(-1.0 / (0.018 * fs)));
 	sb->atkFastCoef = (float)(1.0 - exp(-1.0 / (0.002 * fs)));
-	sb->relFastCoef = (float)(1.0 - exp(-1.0 / (0.015 * fs)));
-	sb->atkSlowCoef = (float)(1.0 - exp(-1.0 / (0.035 * fs)));
-	sb->relSlowCoef = (float)(1.0 - exp(-1.0 / (0.180 * fs)));
+	sb->relFastCoef = (float)(1.0 - exp(-1.0 / (0.040 * fs)));
+	sb->atkSlowCoef = (float)(1.0 - exp(-1.0 / (0.045 * fs)));
+	sb->relSlowCoef = (float)(1.0 - exp(-1.0 / (0.250 * fs)));
 	sb->atkSubCoef = (float)(1.0 - exp(-1.0 / (0.005 * fs)));
 	sb->relSubCoef = (float)(1.0 - exp(-1.0 / (0.080 * fs)));
+
+	sb->atkRms = (float)(1.0 - exp(-1.0 / (0.025 * fs)));
+	sb->relRms = (float)(1.0 - exp(-1.0 / (0.160 * fs)));
+	sb->atkLim = (float)(1.0 - exp(-1.0 / (0.002 * fs)));
+	sb->relLim = (float)(exp(-1.0 / (0.080 * fs)));
 
 	for (int ch = 0; ch < 2; ch++)
 	{
@@ -176,8 +229,12 @@ static void sb_update_derived(SpectralBass *sb)
 			sb_calc_lowpass(&sb->lp[ch][st], fs, SB_CROSSOVER_HZ, SB_Q_BUTTERWORTH);
 			sb_calc_highpass(&sb->hp[ch][st], fs, SB_CROSSOVER_HZ, SB_Q_BUTTERWORTH);
 		}
-		sb_calc_peaking(&sb->peak[ch], fs, 200.0, 1.0, 0.0);
+		sb_calc_peaking(&sb->peak[ch], fs, 190.0, 1.0, 0.0);
 	}
+
+	sb_calc_highpass(&sb->zcHp, fs, 42.0, SB_Q_BUTTERWORTH);
+	sb_calc_lowpass(&sb->zcLp, fs, 115.0, SB_Q_BUTTERWORTH);
+	sb_calc_highpass(&sb->sideHpf, fs, 85.0, SB_Q_BUTTERWORTH);
 
 	sb->excActive = 0;
 	sb->lastExcCoeffHz = 0.0f;
@@ -220,6 +277,12 @@ static void sb_clear_states(SpectralBass *sb)
 		sb_biquad_reset(&sb->peak[ch]);
 		sb_biquad_reset(&sb->exc[ch]);
 	}
+	sb_biquad_reset(&sb->subShelfL);
+	sb_biquad_reset(&sb->subShelfR);
+	sb_biquad_reset(&sb->zcHp);
+	sb_biquad_reset(&sb->zcLp);
+	sb_biquad_reset(&sb->sideHpf);
+
 	if (sb->delayBuf && sb->delayLen > 0)
 		memset(sb->delayBuf, 0, sb->delayLen * 4 * sizeof(float));
 	sb->delayPos = 0;
@@ -228,10 +291,27 @@ static void sb_clear_states(SpectralBass *sb)
 	sb->envSlow = 0.0f;
 	sb->punchEnv = 0.0f;
 	sb->envSub = 0.0f;
+	sb->envRms = 0.0f;
+	sb->gDensSmooth = 1.0f;
+	sb->envLim = 0.0f;
+	sb->gLimSmooth = 1.0f;
+
 	sb->unmaskCounter = 0;
 	sb->lastUnmaskDb = 0.0f;
 	sb->telemetryPunch = 0.0f;
 	sb->telemetryUnmaskDb = 0.0f;
+
+	sb->shelfUpdateCnt = 0;
+	sb->lastShelfDb = 0.0f;
+
+	sb->prevBp = 0.0f;
+	sb->envBp = 0.0f;
+	sb->samplesSinceZc = 0.0f;
+	sb->f0Inst = 60.0f;
+	sb->f0Smooth = 60.0f;
+	sb->zcConf = 0.0f;
+	sb->phSub = 0.0f;
+	sb->zcArmed = 0;
 
 	sb->decimCounter = 0;
 	sb->hopCounter = 0;
@@ -265,6 +345,10 @@ void SpectralBassInit(SpectralBass *sb, float fs)
 	sb->unmaskTarget = sb->unmaskCur = 0.0f;
 	sb->harmonicsTarget = sb->harmonicsCur = 0.0f;
 	sb->excursionTarget = sb->excursionCur = 0.0f;
+	sb->gDensSmooth = 1.0f;
+	sb->gLimSmooth = 1.0f;
+	sb->f0Inst = 60.0f;
+	sb->f0Smooth = 60.0f;
 	for (int s = 0; s < SB_NUM_SLOTS; s++)
 	{
 		sb_osc_reset(&sb->slots[s].h2);
@@ -326,7 +410,7 @@ void SpectralBassReset(SpectralBass *sb)
 
 	double fs = (double)sb->fs;
 	for (int ch = 0; ch < 2; ch++)
-		sb_calc_peaking(&sb->peak[ch], fs, 200.0, 1.0, 0.0);
+		sb_calc_peaking(&sb->peak[ch], fs, 190.0, 1.0, 0.0);
 
 	if (sb->excursionCur >= 25.0f)
 	{
@@ -562,7 +646,6 @@ void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 		float highR = (float)sb_biquad_process(&sb->hp[1][0], (double)inR);
 		highR = (float)sb_biquad_process(&sb->hp[1][1], (double)highR);
 
-		// Undelayed analysis branch
 		float lowMono = 0.5f * (lowL + lowR);
 		float absLow = fabsf(lowMono);
 		if (!isfinite(absLow))
@@ -579,13 +662,9 @@ void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 		float rawPunch = 0.0f;
 		if (sb->envFast > 0.002f)
 		{
-			rawPunch = (sb->envFast - sb->envSlow) / (sb->envSlow + 0.015f);
-			if (rawPunch < 0.0f)
-				rawPunch = 0.0f;
-			else if (rawPunch > 1.0f)
-				rawPunch = 1.0f;
+			rawPunch = sb_clampf((sb->envFast - sb->envSlow) / (sb->envSlow + 0.005f), 0.0f, 1.0f);
 		}
-		sb->punchEnv += (rawPunch - sb->punchEnv) * paramAlpha;
+		sb->punchEnv += 0.015f * (rawPunch - sb->punchEnv);
 		if (!isfinite(sb->punchEnv))
 			sb->punchEnv = 0.0f;
 
@@ -594,6 +673,22 @@ void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 		if (!isfinite(sb->envSub))
 			sb->envSub = 0.0f;
 
+		// Sub-density (upward) envelope
+		sb->envRms += (absLow - sb->envRms) * (absLow > sb->envRms ? sb->atkRms : sb->relRms);
+		if (!isfinite(sb->envRms))
+			sb->envRms = 0.0f;
+		float targetDens = 1.0f;
+		if (sb->envRms > 0.015f)
+		{
+			targetDens = 1.0f + sb->subWeightCur * 1.15f *
+				sb_clampf((0.28f - sb->envRms) / 0.25f, 0.0f, 1.0f) *
+				sb_clampf((sb->envRms - 0.015f) / 0.03f, 0.0f, 1.0f);
+		}
+		sb->gDensSmooth += 0.003f * (targetDens - sb->gDensSmooth);
+		if (!isfinite(sb->gDensSmooth))
+			sb->gDensSmooth = 1.0f;
+
+		// Unmasking update every 32 samples
 		if (++sb->unmaskCounter >= 32)
 		{
 			sb->unmaskCounter = 0;
@@ -602,12 +697,12 @@ void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 				excess = 0.0f;
 			else if (excess > 1.0f)
 				excess = 1.0f;
-			float targetDb = -3.5f * sb->unmaskCur * excess;
+			float targetDb = -4.2f * sb->unmaskCur * excess;
 			if (fabsf(targetDb - sb->lastUnmaskDb) > 0.05f)
 			{
 				sb->lastUnmaskDb = targetDb;
-				sb_calc_peaking(&sb->peak[0], (double)fs, 200.0, 1.0, (double)targetDb);
-				sb_calc_peaking(&sb->peak[1], (double)fs, 200.0, 1.0, (double)targetDb);
+				sb_calc_peaking(&sb->peak[0], (double)fs, 190.0, 1.0, (double)targetDb);
+				sb_calc_peaking(&sb->peak[1], (double)fs, 190.0, 1.0, (double)targetDb);
 			}
 		}
 
@@ -615,17 +710,77 @@ void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 		highL = (float)sb_biquad_process(&sb->peak[0], (double)highL);
 		highR = (float)sb_biquad_process(&sb->peak[1], (double)highR);
 
-		// Lookahead delay: read old, write new
-		size_t pos = sb->delayPos;
-		float dLowL = sb->delayBuf[pos];
-		float dLowR = sb->delayBuf[dlen + pos];
-		float dHighL = sb->delayBuf[2 * dlen + pos];
-		float dHighR = sb->delayBuf[3 * dlen + pos];
-		sb->delayBuf[pos] = sb_sanitize_f(lowL);
-		sb->delayBuf[dlen + pos] = sb_sanitize_f(lowR);
-		sb->delayBuf[2 * dlen + pos] = sb_sanitize_f(highL);
-		sb->delayBuf[3 * dlen + pos] = sb_sanitize_f(highR);
-		sb->delayPos = (pos + 1 >= dlen) ? 0 : pos + 1;
+		// Deep sub-shelf update every 32 samples
+		if (++sb->shelfUpdateCnt >= 32)
+		{
+			sb->shelfUpdateCnt = 0;
+			float maxShelfDb = (sb->excursionTarget >= 45.0f) ? 4.0f : 10.5f;
+			float targetShelfDb = maxShelfDb * sb->subWeightCur;
+			if (fabsf(targetShelfDb - sb->lastShelfDb) > 0.05f)
+			{
+				sb->lastShelfDb = targetShelfDb;
+				sb_biquad_low_shelf(&sb->subShelfL, 72.0, 0.85, (double)targetShelfDb, (double)fs);
+				sb_biquad_low_shelf(&sb->subShelfR, 72.0, 0.85, (double)targetShelfDb, (double)fs);
+			}
+		}
+
+		// Zero-crossing bandpass on lowMono
+		float bp = 0.0f;
+		if (sb->subWeightCur > 0.001f)
+		{
+			float x = lowMono;
+			x = (float)sb_biquad_process(&sb->zcHp, (double)x);
+			bp = (float)sb_biquad_process(&sb->zcLp, (double)x);
+		}
+		float abp = fabsf(bp);
+
+		// envBp follower
+		if (sb->samplesSinceZc > fs * 0.15f || sb->envBp < 0.005f)
+			sb->zcArmed = 0;
+		sb->envBp += ((abp > sb->envBp) ? 0.004f : 0.0005f) * (abp - sb->envBp);
+		if (!isfinite(sb->envBp))
+			sb->envBp = 0.0f;
+
+		// zero crossing detection
+		if (sb->prevBp <= 0.0f && bp > 0.0f && sb->envBp > 0.01f)
+		{
+			float mu = -sb->prevBp / (bp - sb->prevBp + 1e-12f);
+			if (sb->zcArmed)
+			{
+				float period = sb->samplesSinceZc + mu;
+				if (period > 0.0f)
+				{
+					float fNew = fs / period;
+					if (fNew >= 38.0f && fNew <= 125.0f)
+					{
+						float err = fabsf(fNew - sb->f0Inst) / fmaxf(sb->f0Inst, 1.0f);
+						sb->zcConf += 0.25f * (((err < 0.15f) ? 1.0f : 0.0f) - sb->zcConf);
+						sb->f0Inst = fNew;
+					}
+				}
+			}
+			sb->zcArmed = 1;
+			sb->samplesSinceZc = 1.0f - mu;
+		}
+		else
+		{
+			sb->samplesSinceZc += 1.0f;
+			if (sb->samplesSinceZc > fs)
+				sb->samplesSinceZc = fs;
+		}
+		sb->prevBp = bp;
+
+		sb->f0Smooth += 0.005f * (sb->f0Inst - sb->f0Smooth);
+		if (!isfinite(sb->f0Smooth))
+			sb->f0Smooth = 60.0f;
+
+		sb->phSub += 2.0f * SB_PI * (0.5f * sb->f0Smooth) / fs;
+		if (sb->phSub > 2.0f * SB_PI)
+			sb->phSub -= 2.0f * SB_PI;
+
+		float zcSubOsc = 0.0f;
+		if (sb->f0Smooth >= 46.0f && sb->excursionTarget < 45.0f)
+			zcSubOsc = 0.55f * sb->envBp * sb->zcConf * sinf(sb->phSub);
 
 		// Pitch tracker: decimate lowMono to ~6000 Hz
 		if (++sb->decimCounter >= sb->decimFactor)
@@ -697,12 +852,14 @@ void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 			if (!isfinite(sl->subGate))
 				sl->subGate = 0.0f;
 
-			harmSig += 0.28f * sl->ampSmooth * (float)sl->h2.im
-				+ 0.12f * sl->ampSmooth * (float)sl->h3.im;
+			harmSig += 0.38f * sl->ampSmooth * (float)sl->h2.im
+				+ 0.16f * sl->ampSmooth * (float)sl->h3.im;
 			subSig += 0.22f * sl->ampSmooth * (float)sl->sub.im * sl->subGate;
 		}
 
-		// Excursion guard HPF on processed Low path
+		float combinedSubSig = zcSubOsc + (1.0f - sb->zcConf) * (0.65f * subSig);
+
+		// Excursion guard HPF update every 16 samples
 		if (++sb->excursionCounter >= 16)
 		{
 			sb->excursionCounter = 0;
@@ -731,17 +888,80 @@ void SpectralBassProcess(SpectralBass *sb, float *bufL, float *bufR, size_t n)
 			}
 		}
 
-		float lowGain = 1.0f + (0.65f * sb->punchCur * sb->punchEnv) + (0.50f * sb->subWeightCur);
-		float procLowL = dLowL * lowGain;
-		float procLowR = dLowR * lowGain;
-		if (sb->excActive)
+		// boostedLow calculation
+		float gainMul = 1.0f + 1.25f * sb->punchCur * sb->punchEnv;
+		float boostedLowL = (float)sb_biquad_process(&sb->subShelfL, (double)(lowL * sb->gDensSmooth * gainMul));
+		boostedLowL += sb->subWeightCur * combinedSubSig;
+		float boostedLowR = (float)sb_biquad_process(&sb->subShelfR, (double)(lowR * sb->gDensSmooth * gainMul));
+		boostedLowR += sb->subWeightCur * combinedSubSig;
+
+		// elliptic sub-mono side HPF
+		if (sb->subWeightCur > 0.001f || sb->punchCur > 0.001f)
 		{
-			procLowL = (float)sb_biquad_process(&sb->exc[0], (double)procLowL);
-			procLowR = (float)sb_biquad_process(&sb->exc[1], (double)procLowR);
+			float M = 0.5f * (boostedLowL + boostedLowR);
+			float S = 0.5f * (boostedLowL - boostedLowR);
+			float Sf = (float)sb_biquad_process(&sb->sideHpf, (double)S);
+			boostedLowL = M + Sf;
+			boostedLowR = M - Sf;
 		}
 
-		float outL = procLowL + sb->subWeightCur * subSig + dHighL + sb->harmonicsCur * harmSig;
-		float outR = procLowR + sb->subWeightCur * subSig + dHighR + sb->harmonicsCur * harmSig;
+		// lookahead delay: read old, write new (boosted lows)
+		size_t pos = sb->delayPos;
+		float dLowL = sb->delayBuf[pos];
+		float dLowR = sb->delayBuf[dlen + pos];
+		float dHighL = sb->delayBuf[2 * dlen + pos];
+		float dHighR = sb->delayBuf[3 * dlen + pos];
+		sb->delayBuf[pos] = sb_sanitize_f(boostedLowL);
+		sb->delayBuf[dlen + pos] = sb_sanitize_f(boostedLowR);
+		sb->delayBuf[2 * dlen + pos] = sb_sanitize_f(highL);
+		sb->delayBuf[3 * dlen + pos] = sb_sanitize_f(highR);
+		sb->delayPos = (pos + 1 >= dlen) ? 0 : pos + 1;
+
+		// Low lookahead limiter
+		float pk = fabsf(boostedLowL);
+		if (fabsf(boostedLowR) > pk) pk = fabsf(boostedLowR);
+		if (fabsf(dLowL) > pk) pk = fabsf(dLowL);
+		if (fabsf(dLowR) > pk) pk = fabsf(dLowR);
+
+		if (sb->subWeightCur < 0.001f && sb->punchCur < 0.001f)
+		{
+			sb->gLimSmooth = 1.0f;
+			sb->envLim = 0.0f;
+		}
+		else
+		{
+			if (pk > sb->envLim)
+				sb->envLim += sb->atkLim * (pk - sb->envLim);
+			else
+				sb->envLim *= sb->relLim;
+			if (!isfinite(sb->envLim))
+				sb->envLim = 0.0f;
+			float gt;
+			if (sb->envLim > 0.48f)
+				gt = (0.48f + (sb->envLim - 0.48f) / (1.0f + (sb->envLim - 0.48f) * 4.2f)) / sb->envLim;
+			else
+				gt = 1.0f;
+			if (!isfinite(gt))
+				gt = 1.0f;
+			sb->gLimSmooth += 0.025f * (gt - sb->gLimSmooth);
+			if (!isfinite(sb->gLimSmooth))
+				sb->gLimSmooth = 1.0f;
+		}
+
+		dLowL *= sb->gLimSmooth;
+		dLowR *= sb->gLimSmooth;
+
+		// Excursion guard HPF on processed Low path
+		if (sb->excActive)
+		{
+			dLowL = (float)sb_biquad_process(&sb->exc[0], (double)dLowL);
+			dLowR = (float)sb_biquad_process(&sb->exc[1], (double)dLowR);
+		}
+
+		float highTrim = 1.0f / (1.0f + 0.16f * sb->subWeightCur + 0.08f * sb->punchCur);
+
+		float outL = dLowL + dHighL * highTrim + sb->harmonicsCur * harmSig;
+		float outR = dLowR + dHighR * highTrim + sb->harmonicsCur * harmSig;
 		bufL[i] = sb_sanitize_f(outL);
 		bufR[i] = sb_sanitize_f(outR);
 	}
