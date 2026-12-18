@@ -297,7 +297,10 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 ACTION_SAMPLE_RATE_UPDATED -> engine.syncWithPreferences(arrayOf(Constants.PREF_CONVOLVER))
-                ACTION_PREFERENCES_UPDATED -> engine.syncWithPreferences()
+                ACTION_PREFERENCES_UPDATED -> {
+                    engine.syncWithPreferences()
+                    applyAcbreConfig()
+                }
                 ACTION_SERVICE_RELOAD_LIVEPROG -> engine.syncWithPreferences(arrayOf(Constants.PREF_LIVEPROG))
                 ACTION_SERVICE_HARD_REBOOT_CORE -> restartRecording()
                 ACTION_SERVICE_SOFT_REBOOT_CORE -> requestAudioRecordRecreation()
@@ -398,6 +401,20 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
         }
     }
 
+    private fun applyAcbreConfig() {
+        if (acbreHandle == 0L) return
+        try {
+            val amount = preferences.get<Float>(R.string.key_acbre_amount, 0.0f, Float::class)
+            val depth = preferences.get<Float>(R.string.key_acbre_depth, 0.5f, Float::class)
+            val punch = preferences.get<Float>(R.string.key_acbre_punch, 0.5f, Float::class)
+            val harmonics = preferences.get<Float>(R.string.key_acbre_harmonics, 0.5f, Float::class)
+            val status = AcbreWrapper.setConfig(acbreHandle, amount, depth, punch, harmonics)
+            Timber.d("ACBRE config applied: amount=$amount depth=$depth punch=$punch harmonics=$harmonics status=$status")
+        } catch (ex: Exception) {
+            Timber.e(ex, "Failed to apply ACBRE config")
+        }
+    }
+
     private fun loadFromPreferences(key: String?){
         when (key) {
             getString(R.string.key_powersave_suspend) -> {
@@ -410,6 +427,10 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
 
                 requestAudioRecordRecreation()
             }
+            getString(R.string.key_acbre_amount),
+            getString(R.string.key_acbre_depth),
+            getString(R.string.key_acbre_punch),
+            getString(R.string.key_acbre_harmonics) -> applyAcbreConfig()
         }
     }
 
@@ -493,6 +514,8 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
             AcbreWrapper.initialize(acbreHandle)
         }
         AcbreWrapper.prepare(acbreHandle, sampleRate, bufferFrames, 2, 0)
+        AcbreWrapper.reset(acbreHandle)
+        applyAcbreConfig()
 
         // TODO Move all audio-related code to C++
         recorderThread = Thread {

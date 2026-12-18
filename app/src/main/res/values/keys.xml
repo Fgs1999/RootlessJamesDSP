@@ -140,4 +140,10 @@
     <string name="key_limiter_threshold" translatable="false">limiter_threshold</string>
     <string name="key_limiter_release" translatable="false">limiter_release</string>
     <string name="key_output_postgain" translatable="false">output_postgain</string>
+
+    <!-- ACBRE -->
+    <string name="key_acbre_amount" translatable="false">acbre_amount</string>
+    <string name="key_acbre_depth" translatable="false">acbre_depth</string>
+    <string name="key_acbre_punch" translatable="false">acbre_punch</string>
+    <string name="key_acbre_harmonics" translatable="false">acbre_harmonics</string>
 </resources>
