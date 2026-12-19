@@ -81,7 +81,7 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
     private var recreateRecorderRequested = false
     private var recorderThread: Thread? = null
     private lateinit var engine: JamesDspLocalEngine
-    private var acbreHandle: Long = 0L
+    @Volatile private var acbreHandle: Long = 0L
     private val isRunning: Boolean
         get() = recorderThread != null
 
@@ -621,13 +621,14 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
                             continue
                         engine.processFloat(input, output, 0, validSamples)
                         // ACBRE per-block processing (Etapa C) on deinterleaved stereo floats
-                        if (acbreHandle != 0L && acbreL != null && acbreR != null) {
+                        val acbreHandleSnapshot = acbreHandle
+                        if (acbreHandleSnapshot != 0L && acbreL != null && acbreR != null) {
                             val frames = validSamples / 2
                             for (i in 0 until frames) {
                                 acbreL[i] = output[i * 2]
                                 acbreR[i] = output[i * 2 + 1]
                             }
-                            AcbreWrapper.process(acbreHandle, acbreL, acbreR, acbreL, acbreR, frames, sampleRate, 2)
+                            AcbreWrapper.process(acbreHandleSnapshot, acbreL, acbreR, acbreL, acbreR, frames, sampleRate, 2)
                             for (i in 0 until frames) {
                                 output[i * 2] = acbreL[i]
                                 output[i * 2 + 1] = acbreR[i]

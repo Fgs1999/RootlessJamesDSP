@@ -1,7 +1,9 @@
 #ifndef ACBRE_ENGINE_H
 #define ACBRE_ENGINE_H
 
+#include <atomic>
 #include <cstdint>
+#include <mutex>
 #include "acbre_config.h"
 #include "acbre_process_context.h"
 #include "acbre_status.h"
@@ -80,6 +82,7 @@ public:
 
     AcbreStatus reset() noexcept;
     AcbreStatus release() noexcept;
+    void shutdown() noexcept;
 
     AcbreState state() const noexcept;
     AcbreDiagnostics diagnostics() const noexcept;
@@ -88,7 +91,18 @@ private:
     Impl* impl_;
 
     AcbreState state_;
+
+    // Lock-free, real-time safe configuration publication (seqlock).
+    // A single stable object lives for the whole engine lifetime.
     AcbreConfig config_;
+    std::atomic<uint32_t> configSeq_;
+    std::mutex configMutex_;
+
+    // Combined lifetime and active-process state.
+    // High bit: instance is open for processing.
+    // Low 32 bits: number of active process() calls.
+    std::atomic<uint64_t> processState_;
+
     uint32_t sampleRate_;
     uint32_t maxFrames_;
     uint32_t channels_;

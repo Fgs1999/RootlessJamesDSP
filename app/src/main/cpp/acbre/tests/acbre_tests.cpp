@@ -501,6 +501,22 @@ void testProcessDoesNotAllocate() {
 #endif
 }
 
+void testConfigSnapshot() {
+    acbre::AcbreEngine engine;
+    CHECK_STATUS(engine.initialize(), acbre::AcbreStatus::OK);
+    CHECK_STATUS(engine.prepare(makeParams(48000, 64)), acbre::AcbreStatus::OK);
+    acbre::AcbreConfig c = acbre::defaultConfig();
+    c.amount = 0.25f;
+    c.depth = 0.75f;
+    c.punch = 0.1f;
+    c.harmonics = 0.9f;
+    CHECK_STATUS(engine.setConfig(c), acbre::AcbreStatus::OK);
+    const acbre::AcbreConfig got = engine.config();
+    CHECK(got.amount == 0.25f && got.depth == 0.75f &&
+          got.punch == 0.1f && got.harmonics == 0.9f);
+    CHECK(engine.diagnostics().configUpdates == 1u);
+}
+
 void testFutureTaxonomy() {
     CHECK(static_cast<uint32_t>(acbre::AcbreModule::BassEventIntelligence) == 0u);
     CHECK(static_cast<uint32_t>(acbre::AcbreModule::OutputIntegrityManager) == 7u);
@@ -519,6 +535,7 @@ int main() {
     testProcessValidation();
     testDiagnostics();
     testProcessDoesNotAllocate();
+    testConfigSnapshot();
     testFutureTaxonomy();
 
     std::printf("ACBRE skeleton tests: %d checks, %d failures\n", g_checks, g_failures);

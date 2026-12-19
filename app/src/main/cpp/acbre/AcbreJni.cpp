@@ -37,6 +37,7 @@ Java_me_timschneeberger_rootlessjamesdsp_interop_AcbreWrapper_free(JNIEnv* env, 
     (void)env; (void)thiz;
     AcbreEngine* e = cast(self);
     if (!e) return;
+    e->shutdown();
     e->release();
     delete e;
 }

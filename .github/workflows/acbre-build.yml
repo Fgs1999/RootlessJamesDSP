@@ -148,6 +148,20 @@ jobs:
               echo "Missing libacbre.so in APK for ${abi}"
               exit 1
             }
+            unzip -p "${APK}" "lib/${abi}/libacbre.so" > "/tmp/libacbre_${abi}.so"
+            test -s "/tmp/libacbre_${abi}.so"
+            if command -v file >/dev/null 2>&1; then
+              file "/tmp/libacbre_${abi}.so" | grep -q "ELF" || {
+                echo "libacbre.so for ${abi} is not a valid ELF"
+                exit 1
+              }
+            fi
+            if command -v nm >/dev/null 2>&1; then
+              nm -D "/tmp/libacbre_${abi}.so" | grep -q "Java_me_timschneeberger_rootlessjamesdsp_interop_AcbreWrapper_alloc" || {
+                echo "libacbre.so for ${abi} does not export the ACBRE JNI entry point"
+                exit 1
+              }
+            fi
             echo "Verified ${abi}: ${APK}"
           done
 

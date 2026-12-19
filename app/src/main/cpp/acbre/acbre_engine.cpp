@@ -190,6 +190,9 @@ struct AcbreEngine::Impl {
 AcbreEngine::AcbreEngine() noexcept
     : state_(AcbreState::Uninitialized),
       config_(defaultConfig()),
+      configSeq_(0u),
+      configMutex_(),
+      processState_(1ULL << 63),
       sampleRate_(0u),
       maxFrames_(0u),
       channels_(0u),
@@ -217,6 +220,8 @@ AcbreStatus AcbreEngine::initialize() noexcept {
     }
     state_ = AcbreState::Initialized;
     config_ = defaultConfig();
+    configSeq_.store(0u, std::memory_order_release);
+    processState_.store(1ULL << 63, std::memory_order_release);
     sampleRate_ = 0u;
     maxFrames_ = 0u;
     channels_ = 0u;
@@ -290,17 +295,34 @@ AcbreStatus AcbreEngine::setConfig(const AcbreConfig& config) noexcept {
         fail(AcbreStatus::NOT_INITIALIZED);
         return AcbreStatus::NOT_INITIALIZED;
     }
+    std::lock_guard<std::mutex> lock(configMutex_);
     const AcbreStatus validation = validateConfig(config);
     if (validation != AcbreStatus::OK) { fail(validation); return validation; }
+
+    const uint32_t seq = configSeq_.load(std::memory_order_relaxed);
+    configSeq_.store(seq + 1u, std::memory_order_release);
     config_ = config;
+    configSeq_.store(seq + 2u, std::memory_order_release);
+
     diagnostics_.configUpdates++;
     diagnostics_.lastStatus = AcbreStatus::OK;
     diagnostics_.state = state_;
-    applyConfigToDsp(config_);
+    applyConfigToDsp(config);
     return AcbreStatus::OK;
 }
 
-AcbreConfig AcbreEngine::config() const noexcept { return config_; }
+AcbreConfig AcbreEngine::config() const noexcept {
+    AcbreConfig result{};
+    uint32_t before = 0u;
+    uint32_t after = 0u;
+    do {
+        before = configSeq_.load(std::memory_order_acquire);
+        if (before & 1u) continue;
+        result = config_;
+        after = configSeq_.load(std::memory_order_acquire);
+    } while (before != after || (before & 1u));
+    return result;
+}
 
 void AcbreEngine::applyConfigToDsp(const AcbreConfig& config) noexcept {
     if (!impl_) return;
@@ -335,8 +357,11 @@ AcbreStatus AcbreEngine::reset() noexcept {
 }
 
 AcbreStatus AcbreEngine::release() noexcept {
+    while ((processState_.load(std::memory_order_acquire) & 0x00000000FFFFFFFFULL) != 0u) {
+    }
     state_ = AcbreState::Uninitialized;
     config_ = defaultConfig();
+    configSeq_.store(0u, std::memory_order_release);
     sampleRate_ = 0u;
     maxFrames_ = 0u;
     channels_ = 0u;
@@ -347,6 +372,20 @@ AcbreStatus AcbreEngine::release() noexcept {
     diagnostics_.lastStatus = AcbreStatus::OK;
     resetDspState();
     return AcbreStatus::OK;
+}
+
+void AcbreEngine::shutdown() noexcept {
+    uint64_t current = processState_.load(std::memory_order_acquire);
+    while ((current >> 63) == 1u) {
+        const uint64_t desired = current & 0x00000000FFFFFFFFULL;
+        if (processState_.compare_exchange_weak(current, desired,
+                                            std::memory_order_acq_rel,
+                                            std::memory_order_acquire)) {
+            break;
+        }
+    }
+    while ((processState_.load(std::memory_order_acquire) & 0x00000000FFFFFFFFULL) != 0u) {
+    }
 }
 
 AcbreState AcbreEngine::state() const noexcept { return state_; }
@@ -551,6 +590,9 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
                                  const float* inRight,
                                  float* outLeft,
                                  float* outRight) noexcept {
+    if ((processState_.load(std::memory_order_acquire) >> 63) == 0u) {
+        return AcbreStatus::NOT_INITIALIZED;
+    }
     if (state_ == AcbreState::Uninitialized) { fail(AcbreStatus::NOT_INITIALIZED); return AcbreStatus::NOT_INITIALIZED; }
     if (state_ == AcbreState::Error) { fail(AcbreStatus::INTERNAL_ERROR); return AcbreStatus::INTERNAL_ERROR; }
     if (state_ != AcbreState::Prepared) { fail(AcbreStatus::NOT_PREPARED); return AcbreStatus::NOT_PREPARED; }
@@ -578,9 +620,47 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
         fail(AcbreStatus::BUFFER_ERROR); return AcbreStatus::BUFFER_ERROR;
     }
 
-    if (impl_) applyConfigToDsp(config_);
+    while (true) {
+        uint64_t current = processState_.load(std::memory_order_acquire);
+        if ((current >> 63) == 0u) {
+            return AcbreStatus::NOT_INITIALIZED;
+        }
+        const uint64_t desired = current + 1u;
+        if (processState_.compare_exchange_weak(current, desired,
+                                            std::memory_order_acq_rel,
+                                            std::memory_order_acquire)) {
+            break;
+        }
+    }
+    struct ActiveProcessGuard {
+        std::atomic<uint64_t>* state;
+        ~ActiveProcessGuard() {
+            uint64_t current = state->load(std::memory_order_acquire);
+            while (true) {
+                if ((current & 0x00000000FFFFFFFFULL) == 0u) break;
+                const uint64_t desired = current - 1u;
+                if (state->compare_exchange_weak(current, desired,
+                                             std::memory_order_acq_rel,
+                                             std::memory_order_acquire)) {
+                    break;
+                }
+            }
+        }
+    } processGuard{&processState_};
 
-    const float amount = config_.amount;
+    AcbreConfig config{};
+    uint32_t before = 0u;
+    uint32_t after = 0u;
+    do {
+        before = configSeq_.load(std::memory_order_acquire);
+        if (before & 1u) continue;
+        config = config_;
+        after = configSeq_.load(std::memory_order_acquire);
+    } while (before != after || (before & 1u));
+
+    if (impl_) applyConfigToDsp(config);
+
+    const float amount = config.amount;
 
     if (amount <= 1e-9f) {
         if (inLeft != outLeft) std::memcpy(outLeft, inLeft, n * sizeof(float));
@@ -630,17 +710,17 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
     float alpha = (g_target > im->g) ? (1.0f - std::exp(-(float)n/(im->fs*0.005f))) : (1.0f - std::exp(-(float)n/(im->fs*0.05f)));
     im->g = im->g + alpha*(g_target - im->g);
 
-    float punch = config_.punch;
+    float punch = config.punch;
     float v_dyn_gain = (im->g - 1.0f);
     if (punch > 0.0f && im->transient) v_dyn_gain *= (1.0f + punch);
 
     float* v_dbe = im->v_dbe.data();
     for (size_t i = 0; i < n; ++i) v_dbe[i] = v_dyn_gain * x_lp[i];
 
-    im->K_max = std::max(1, (int)(1 + config_.harmonics*7));
-    im->p_decay = 1.0f - 0.5f*config_.harmonics;
-    im->f_limit = std::min(0.45f*im->fs, 1200.0f + config_.harmonics*800.0f);
-    im->sre_enable_second = (config_.depth > 0.8f);
+    im->K_max = std::max(1, (int)(1 + config.harmonics*7));
+    im->p_decay = 1.0f - 0.5f*config.harmonics;
+    im->f_limit = std::min(0.45f*im->fs, 1200.0f + config.harmonics*800.0f);
+    im->sre_enable_second = (config.depth > 0.8f);
 
     float f0 = ev.has ? ev.f0 : 0.0f;
     float periodicity = ev.has ? ev.periodicity : 0.0f;
@@ -734,7 +814,7 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
     float* v_sre = im->v_sre.data();
     for (size_t i = 0; i < n; ++i) v_sre[i] = 0.0f;
     bool sre_active = false;
-    if (config_.depth >= 0.1f && f0 > 0.0f && classification == 2 && periodicity >= 0.7f) {
+    if (config.depth >= 0.1f && f0 > 0.0f && classification == 2 && periodicity >= 0.7f) {
         if (im->sre_has_last && im->sre_last_event != event_id) {
             im->sre_active_frames = 0; im->sre_phase_set = false;
         }
@@ -748,7 +828,7 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
             float env = 0.0f;
             for (size_t i = 0; i < n; ++i) env += x_lp2[i]*x_lp2[i];
             env = std::sqrt(env/(float)n + 1e-12f);
-            float A_sub = 0.5f*env*config_.depth;
+            float A_sub = 0.5f*env*config.depth;
             float sinr=0, cosr=0;
             for (size_t i = 0; i < n; ++i) { float t=(float)i/im->fs; sinr += x_lp2[i]*std::sin(2*M_PI*f0*t); cosr += x_lp2[i]*std::cos(2*M_PI*f0*t); }
             float phi0 = std::atan2(sinr, cosr);
