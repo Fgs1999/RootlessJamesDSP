@@ -30,8 +30,7 @@ bool validInputOutputPair(const float* in, float* out, size_t frames) noexcept {
 
 // ---- DSP helpers ----
 
-void fftInPlace(std::vector<std::complex<double>>& a) {
-    size_t n = a.size();
+void fftInPlace(std::complex<double>* a, size_t n) {
     if (n <= 1) return;
     // bit reversal
     for (size_t i = 1, j = 0; i < n; ++i) {
@@ -64,7 +63,7 @@ std::vector<std::complex<double>> rfft(const float* x, size_t n) {
     // pad to power of two (>= n)
     std::vector<std::complex<double>> buf(N, std::complex<double>(0.0, 0.0));
     for (size_t i = 0; i < n && i < N; ++i) buf[i] = std::complex<double>(x[i], 0.0);
-    fftInPlace(buf);
+    fftInPlace(buf.data(), N);
     std::vector<std::complex<double>> out(N / 2 + 1);
     for (size_t i = 0; i <= N / 2; ++i) out[i] = buf[i];
     return out;
@@ -112,6 +111,8 @@ void initHighpass(Biquad& q, float fc, float fs) {
 
 struct AcbreEngine::Impl {
     float fs = 48000.0f;
+    size_t maxFrames = 0;
+    size_t fftN = 0;
     // BEI history
     std::vector<float> history;
     size_t pos = 0, filled = 0;
@@ -133,7 +134,6 @@ struct AcbreEngine::Impl {
     float f_limit = 2000.0f;
     float p_decay = 0.75f; // 1-0.5*0.5
     float A_min = 1e-3f;
-    std::vector<std::pair<float,float>> hre_phase; // freq,phase
     // SRE
     bool sre_enable_second = false;
     float sre_phase = 0.0f; bool sre_phase_set = false;
@@ -141,11 +141,50 @@ struct AcbreEngine::Impl {
     int sre_active_frames = 0;
     // FRE
     float theta_weak = 0.3f, theta_suff = 0.8f;
-    // USVM phase
-    std::vector<std::pair<float,float>> usvm_phase;
-    // scratch mono
-    std::vector<float> mono;
+    // USVM phase (unused, kept for compatibility)
+    // scratch mono is now the preallocated `mono` buffer below
     // lowpass biquad for DBE (reset per block? python sosfilt per block with state? scipy sosfilt is not stateful across calls in this usage; each call filters whole block from zero state. We'll reset per block)
+
+    // Preallocated DSP buffers (sized in prepare()). No allocation in process().
+    std::vector<float> mono;
+    std::vector<float> xL;
+    std::vector<float> xR;
+    std::vector<float> x_lp;
+    std::vector<float> v_dbe;
+    std::vector<float> v_hre;
+    std::vector<float> v_sre;
+    std::vector<float> v_fre;
+    std::vector<float> v_total;
+    std::vector<float> v_final;
+    std::vector<float> vL;
+    std::vector<float> vR;
+    std::vector<float> vLp;
+    std::vector<float> vRp;
+    std::vector<float> yL;
+    std::vector<float> yR;
+    std::vector<float> scratch;
+    std::vector<float> fftIn;
+    std::vector<std::complex<double>> fftBuf;
+    std::vector<std::complex<double>> X;
+    std::vector<double> freqs;
+
+    // BEI scratch
+    std::vector<float> beiW;     // 512
+    std::vector<float> beiWW;    // up to 8192
+    std::vector<float> beiD;     // tau_max+1
+    std::vector<float> beiCmnd;  // tau_max+1
+    std::vector<float> beiVals;  // nvals
+
+    // Phase tracking fixed arrays
+    static constexpr size_t kPhaseCap = 64;
+    float hrePhaseFreq[kPhaseCap];
+    float hrePhaseVal[kPhaseCap];
+    size_t hrePhaseCount = 0;
+
+    // motor tracking
+    float* motorPtrs[4];
+    float motorE[4];
+    int motorCount = 0;
 };
 
 AcbreEngine::AcbreEngine() noexcept
@@ -193,7 +232,7 @@ AcbreStatus AcbreEngine::initialize() noexcept {
         impl_->classification = 0; impl_->transient = false; impl_->energy_prev = 0.0f;
         impl_->event_id_counter = 0; impl_->has_event_id = false;
         impl_->g = 1.0f; impl_->E_ref_set = false;
-        impl_->hre_phase.clear(); impl_->usvm_phase.clear();
+        impl_->hrePhaseCount = 0;
         impl_->sre_phase_set = false; impl_->sre_has_last = false; impl_->sre_active_frames = 0;
     }
     return AcbreStatus::OK;
@@ -220,7 +259,27 @@ AcbreStatus AcbreEngine::prepare(const AcbrePrepareParams& params) noexcept {
     diagnostics_.lastStatus = AcbreStatus::OK;
     if (impl_) {
         impl_->fs = (float)sampleRate_;
-        impl_->mono.assign(maxFrames_, 0.0f);
+        impl_->maxFrames = maxFrames_;
+        size_t N = 1;
+        while (N < maxFrames_) N <<= 1;
+        if (N < maxFrames_) N <<= 1;
+        if (N < 1) N = 1;
+        impl_->fftN = N;
+        const size_t mf = maxFrames_;
+        auto sz = [mf](std::vector<float>& v){ v.assign(mf, 0.0f); };
+        sz(impl_->mono); sz(impl_->xL); sz(impl_->xR); sz(impl_->x_lp);
+        sz(impl_->v_dbe); sz(impl_->v_hre); sz(impl_->v_sre); sz(impl_->v_fre);
+        sz(impl_->v_total); sz(impl_->v_final); sz(impl_->vL); sz(impl_->vR);
+        sz(impl_->vLp); sz(impl_->vRp); sz(impl_->yL); sz(impl_->yR);
+        sz(impl_->scratch); sz(impl_->fftIn);
+        impl_->fftBuf.assign(N, std::complex<double>(0.0,0.0));
+        impl_->X.assign(N/2+1, std::complex<double>(0.0,0.0));
+        impl_->freqs.assign(N/2+1, 0.0);
+        impl_->beiW.assign(512, 0.0f);
+        impl_->beiWW.assign(8192, 0.0f);
+        impl_->beiD.assign(4097, 0.0f);
+        impl_->beiCmnd.assign(4097, 0.0f);
+        impl_->beiVals.assign(4097, 0.0f);
         if (impl_->history.size() != 16384) impl_->history.assign(16384, 0.0f);
     }
     return AcbreStatus::OK;
@@ -260,7 +319,7 @@ void AcbreEngine::resetDspState() noexcept {
     impl_->classification = 0; impl_->transient = false; impl_->energy_prev = 0.0f;
     impl_->event_id_counter = 0; impl_->has_event_id = false;
     impl_->g = 1.0f; impl_->E_ref_set = false;
-    impl_->hre_phase.clear(); impl_->usvm_phase.clear();
+    impl_->hrePhaseCount = 0;
     impl_->sre_phase_set = false; impl_->sre_has_last = false; impl_->sre_active_frames = 0;
 }
 
@@ -537,7 +596,9 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
     if (!impl_) { fail(AcbreStatus::INTERNAL_ERROR); return AcbreStatus::INTERNAL_ERROR; }
     Impl* im = impl_;
 
-    std::vector<float> xL(n), xR(n), mono(n);
+    float* xL = im->xL.data();
+    float* xR = im->xR.data();
+    float* mono = im->mono.data();
     for (size_t i = 0; i < n; ++i) { xL[i] = inLeft[i]; xR[i] = inRight[i]; mono[i] = (xL[i]+xR[i])*0.5f; }
 
     for (size_t i = 0; i < n; ++i) {
@@ -548,8 +609,9 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
     BeiResult ev = beiAnalyze(im, im->fs);
 
     // DBE
-    std::vector<float> x_lp = mono;
-    lowpassBlock(x_lp.data(), n, im->fs);
+    float* x_lp = im->x_lp.data();
+    std::memcpy(x_lp, mono, n * sizeof(float));
+    lowpassBlock(x_lp, n, im->fs);
     float E_abs = 0.0f;
     for (size_t i = 0; i < n; ++i) E_abs += x_lp[i]*x_lp[i];
     E_abs = E_abs/(float)n + 1e-12f;
@@ -572,7 +634,7 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
     float v_dyn_gain = (im->g - 1.0f);
     if (punch > 0.0f && im->transient) v_dyn_gain *= (1.0f + punch);
 
-    std::vector<float> v_dbe(n);
+    float* v_dbe = im->v_dbe.data();
     for (size_t i = 0; i < n; ++i) v_dbe[i] = v_dyn_gain * x_lp[i];
 
     im->K_max = std::max(1, (int)(1 + config_.harmonics*7));
@@ -592,35 +654,43 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
     }
 
     // HRE
-    std::vector<float> v_hre(n, 0.0f);
+    float* v_hre = im->v_hre.data();
+    for (size_t i = 0; i < n; ++i) v_hre[i] = 0.0f;
     bool hre_active = false;
     if (f0 > 0.0f) {
         size_t N = 1; while (N < n) N <<= 1;
-        std::vector<float> buf(N, 0.0f);
+        if (N < n) { N <<= 1; } if (N < 1) { N = 1; }
+        float* buf = im->fftIn.data();
+        for (size_t i = 0; i < N; ++i) buf[i] = 0.0f;
         for (size_t i = 0; i < n; ++i) buf[i] = mono[i];
         for (size_t i = 0; i < n; ++i) {
             float w = 0.5f*(1.0f - std::cos(2.0f*(float)M_PI*i/(float)(n>1?n-1:1)));
             buf[i] *= w;
         }
-        auto X = rfft(buf.data(), N);
-        std::vector<double> freqs(X.size());
-        for (size_t i = 0; i < X.size(); ++i) freqs[i] = i*(double)im->fs/N;
+        std::complex<double>* X = im->X.data();
+        for (size_t i = 0; i < N; ++i) im->fftBuf[i] = std::complex<double>(buf[i], 0.0);
+        fftInPlace(im->fftBuf.data(), N);
+        for (size_t i = 0; i <= N/2; ++i) X[i] = im->fftBuf[i];
+        double* freqs = im->freqs.data();
+        for (size_t i = 0; i <= N/2; ++i) freqs[i] = i*(double)im->fs/N;
         double sumw = 0;
         for (size_t i = 0; i < n; ++i) sumw += 0.5*(1-std::cos(2*M_PI*i/(n>1?n-1:1)));
         double scale = 2.0/(sumw>0?sumw:1.0);
-        std::vector<float> measAmp(im->K_max+1,0.0f), measPhase(im->K_max+1,0.0f);
+        float measAmp[9]; float measPhase[9];
+        for (int i = 0; i < 9; ++i) { measAmp[i]=0.0f; measPhase[i]=0.0f; }
         for (int k = 1; k <= im->K_max; ++k) {
             float fk = k*f0;
             if (fk > im->f_limit) break;
             size_t idx = 0; double best = 1e18;
-            for (size_t i = 0; i < X.size(); ++i) if (std::fabs(freqs[i]-fk) < best) { best = std::fabs(freqs[i]-fk); idx = i; }
+            for (size_t i = 0; i <= N/2; ++i) if (std::fabs(freqs[i]-fk) < best) { best = std::fabs(freqs[i]-fk); idx = i; }
             measAmp[k] = (float)(std::abs(X[idx])*scale);
             measPhase[k] = (float)std::arg(X[idx]);
         }
         float base_amp = 0.1f;
         for (int kk = 1; kk <= im->K_max; ++kk) if (measAmp[kk] >= im->A_min) { base_amp = measAmp[kk]; break; }
         if (base_amp == 0.1f && measAmp[1] > 0) base_amp = measAmp[1];
-        std::vector<float> genFreq, genAmp, genPhase;
+        float genFreq[8], genAmp[8], genPhase[8];
+        int genCount = 0;
         for (int k = 1; k <= im->K_max; ++k) {
             float fk = k*f0;
             if (fk > im->f_limit) break;
@@ -632,15 +702,25 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
             float phase0 = measPhase[k];
             float ph = phase0;
             bool found = false;
-            for (auto& pp : im->hre_phase) {
-                if (std::fabs(pp.first - fk) < 1e-3f) { pp.second += 0.1f*(phase0 - pp.second); ph = pp.second; found = true; break; }
+            for (size_t pi = 0; pi < im->hrePhaseCount; ++pi) {
+                if (std::fabs(im->hrePhaseFreq[pi] - fk) < 1e-3f) {
+                    im->hrePhaseVal[pi] += 0.1f*(phase0 - im->hrePhaseVal[pi]);
+                    ph = im->hrePhaseVal[pi]; found = true; break;
+                }
             }
-            if (!found) { im->hre_phase.push_back({fk, phase0}); ph = phase0; }
-            genFreq.push_back(fk); genAmp.push_back(A_gen); genPhase.push_back(ph);
+            if (!found && im->hrePhaseCount < Impl::kPhaseCap) {
+                im->hrePhaseFreq[im->hrePhaseCount] = fk;
+                im->hrePhaseVal[im->hrePhaseCount] = phase0;
+                im->hrePhaseCount++;
+                ph = phase0;
+            }
+            if (genCount < 8) {
+                genFreq[genCount] = fk; genAmp[genCount] = A_gen; genPhase[genCount] = ph; genCount++;
+            }
         }
-        if (!genFreq.empty()) {
+        if (genCount > 0) {
             hre_active = true;
-            for (size_t gi = 0; gi < genFreq.size(); ++gi) {
+            for (int gi = 0; gi < genCount; ++gi) {
                 float fk = genFreq[gi], a = genAmp[gi], ph0 = genPhase[gi];
                 for (size_t i = 0; i < n; ++i) {
                     float t = (float)i/im->fs;
@@ -651,7 +731,8 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
     }
 
     // SRE
-    std::vector<float> v_sre(n, 0.0f);
+    float* v_sre = im->v_sre.data();
+    for (size_t i = 0; i < n; ++i) v_sre[i] = 0.0f;
     bool sre_active = false;
     if (config_.depth >= 0.1f && f0 > 0.0f && classification == 2 && periodicity >= 0.7f) {
         if (im->sre_has_last && im->sre_last_event != event_id) {
@@ -661,8 +742,9 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
         im->sre_active_frames++;
         if (im->sre_active_frames >= 5) {
             sre_active = true;
-            std::vector<float> x_lp2 = mono;
-            lowpassBlock(x_lp2.data(), n, im->fs);
+            float* x_lp2 = im->scratch.data();
+            std::memcpy(x_lp2, mono, n * sizeof(float));
+            lowpassBlock(x_lp2, n, im->fs);
             float env = 0.0f;
             for (size_t i = 0; i < n; ++i) env += x_lp2[i]*x_lp2[i];
             env = std::sqrt(env/(float)n + 1e-12f);
@@ -673,7 +755,7 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
             float opts[2] = { phi0/2.0f, phi0/2.0f + (float)M_PI };
             float best = opts[0]; float bestcorr = -1e9f;
             for (int o = 0; o < 2; ++o) {
-                std::vector<float> sub(n);
+                float* sub = im->fftIn.data();
                 for (size_t i = 0; i < n; ++i) { float t=(float)i/im->fs; sub[i] = std::sin(2*M_PI*(f0/2.0f)*t + opts[o]); }
                 float mx2=0,ms=0;
                 for (size_t i=0;i<n;++i){mx2+=x_lp2[i];ms+=sub[i];}
@@ -699,25 +781,31 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
     }
 
     // FRE
-    std::vector<float> v_fre(n, 0.0f);
+    float* v_fre = im->v_fre.data();
+    for (size_t i = 0; i < n; ++i) v_fre[i] = 0.0f;
     bool fre_active = false;
     if (f0 > 0.0f && periodicity >= 0.7f) {
         size_t N = 1; while (N < n) N <<= 1;
-        std::vector<float> buf(N, 0.0f);
+        if (N < n) { N <<= 1; } if (N < 1) { N = 1; }
+        float* buf = im->fftIn.data();
+        for (size_t i = 0; i < N; ++i) buf[i] = 0.0f;
         for (size_t i = 0; i < n; ++i) buf[i] = mono[i];
         for (size_t i = 0; i < n; ++i) {
             float w = 0.5f*(1.0f - std::cos(2.0f*(float)M_PI*i/(float)(n>1?n-1:1)));
             buf[i] *= w;
         }
-        auto X = rfft(buf.data(), N);
-        std::vector<double> freqs(X.size());
-        for (size_t i = 0; i < X.size(); ++i) freqs[i] = i*(double)im->fs/N;
+        std::complex<double>* X = im->X.data();
+        for (size_t i = 0; i < N; ++i) im->fftBuf[i] = std::complex<double>(buf[i], 0.0);
+        fftInPlace(im->fftBuf.data(), N);
+        for (size_t i = 0; i <= N/2; ++i) X[i] = im->fftBuf[i];
+        double* freqs = im->freqs.data();
+        for (size_t i = 0; i <= N/2; ++i) freqs[i] = i*(double)im->fs/N;
         double sumw = 0;
         for (size_t i = 0; i < n; ++i) sumw += 0.5*(1-std::cos(2*M_PI*i/(n>1?n-1:1)));
         double scale = 2.0/(sumw>0?sumw:1.0);
         auto nearestAmp = [&](float target)->float {
             size_t idx = 0; double best = 1e18;
-            for (size_t i = 0; i < X.size(); ++i) if (std::fabs(freqs[i]-target) < best) { best = std::fabs(freqs[i]-target); idx = i; }
+            for (size_t i = 0; i <= N/2; ++i) if (std::fabs(freqs[i]-target) < best) { best = std::fabs(freqs[i]-target); idx = i; }
             return (float)(std::abs(X[idx])*scale);
         };
         float A0 = nearestAmp(f0);
@@ -739,25 +827,24 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
         }
     }
 
-    std::vector<std::string> motors;
-    std::vector<std::vector<float>> motorVecs;
-    motors.push_back("dbe"); motorVecs.push_back(v_dbe);
-    if (hre_active) { motors.push_back("hre"); motorVecs.push_back(v_hre); }
-    if (sre_active) { motors.push_back("sre"); motorVecs.push_back(v_sre); }
-    if (fre_active) { motors.push_back("fre"); motorVecs.push_back(v_fre); }
+    im->motorCount = 0;
+    im->motorPtrs[im->motorCount++] = v_dbe;
+    if (hre_active) im->motorPtrs[im->motorCount++] = v_hre;
+    if (sre_active) im->motorPtrs[im->motorCount++] = v_sre;
+    if (fre_active) im->motorPtrs[im->motorCount++] = v_fre;
 
     float E_x = 0.0f;
     for (size_t i = 0; i < n; ++i) E_x += mono[i]*mono[i];
     E_x /= (float)n;
-    std::vector<float> E(motors.size());
-    for (size_t m = 0; m < motors.size(); ++m) {
+    float* v_total = im->v_total.data();
+    for (size_t i = 0; i < n; ++i) v_total[i] = 0.0f;
+    float E[4];
+    for (int m = 0; m < im->motorCount; ++m) {
         float e = 0.0f;
-        for (size_t i = 0; i < n; ++i) e += motorVecs[m][i]*motorVecs[m][i];
+        for (size_t i = 0; i < n; ++i) e += im->motorPtrs[m][i]*im->motorPtrs[m][i];
         E[m] = e/(float)n;
+        for (size_t i = 0; i < n; ++i) v_total[i] += im->motorPtrs[m][i];
     }
-    std::vector<float> v_total(n, 0.0f);
-    for (size_t m = 0; m < motors.size(); ++m)
-        for (size_t i = 0; i < n; ++i) v_total[i] += motorVecs[m][i];
     float cov = 0.0f;
     for (size_t i = 0; i < n; ++i) cov += mono[i]*v_total[i];
     cov /= (float)n;
@@ -767,7 +854,7 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
     float E_y_est = E_x + energy_vtotal + 2.0f*cov;
     float B_total = amount * 0.25f * E_x;
     float B_used = 0.0f;
-    for (size_t m = 0; m < motors.size(); ++m) B_used += E[m];
+    for (int m = 0; m < im->motorCount; ++m) B_used += E[m];
     float scale = 1.0f;
     if (B_used > B_total && B_used > 0) scale = std::sqrt(B_total/B_used);
     if (B_used*scale > B_total*(1.0f-0.10f) && B_total > 0)
@@ -777,13 +864,13 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
         float so = std::sqrt(E_y_limit/E_y_est);
         scale = std::min(scale, so);
     }
-    std::vector<std::vector<float>> scaledVecs = motorVecs;
-    for (size_t m = 0; m < motors.size(); ++m)
-        for (size_t i = 0; i < n; ++i) scaledVecs[m][i] *= scale;
+    for (int m = 0; m < im->motorCount; ++m)
+        for (size_t i = 0; i < n; ++i) im->motorPtrs[m][i] *= scale;
 
-    std::vector<float> v_final(n, 0.0f);
-    for (size_t m = 0; m < motors.size(); ++m)
-        for (size_t i = 0; i < n; ++i) v_final[i] += scaledVecs[m][i];
+    float* v_final = im->v_final.data();
+    for (size_t i = 0; i < n; ++i) v_final[i] = 0.0f;
+    for (int m = 0; m < im->motorCount; ++m)
+        for (size_t i = 0; i < n; ++i) v_final[i] += im->motorPtrs[m][i];
 
     float El=0, Er=0;
     for (size_t i=0;i<n;++i){El+=xL[i]*xL[i];Er+=xR[i]*xR[i];}
@@ -797,13 +884,14 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
     if (std::isnan(corr)) corr = 0.0f;
     float ild = 0.0f;
     if (Er > 0) ild = 10.0f*std::log10(El/Er);
-    std::string mode;
-    if (corr > 0.8f && std::fabs(ild) < 2.0f) mode = "CENTER";
-    else if (corr < 0.5f || std::fabs(ild) >= 2.0f) mode = "PER_CHANNEL";
-    else mode = (corr >= 0.65f) ? "CENTER" : "PER_CHANNEL";
+    int mode = 0;
+    if (corr > 0.8f && std::fabs(ild) < 2.0f) mode = 0;
+    else if (corr < 0.5f || std::fabs(ild) >= 2.0f) mode = 1;
+    else mode = (corr >= 0.65f) ? 0 : 1;
 
-    std::vector<float> vL(n), vR(n);
-    if (mode == "CENTER") {
+    float* vL = im->vL.data();
+    float* vR = im->vR.data();
+    if (mode == 0) {
         for (size_t i=0;i<n;++i){vL[i]=v_final[i]*0.5f;vR[i]=v_final[i]*0.5f;}
     } else {
         float ml=0,mr2=0;
@@ -816,21 +904,24 @@ AcbreStatus AcbreEngine::process(const AcbreProcessContext& context,
         for (size_t i=0;i<n;++i){vL[i]=v_final[i]*(sl/tot);vR[i]=v_final[i]*(sr/tot);}
     }
 
-    std::vector<float> vLp = vL, vRp = vR;
-    dcRemoveBlock(vLp.data(), n, im->fs);
-    dcRemoveBlock(vRp.data(), n, im->fs);
+    float* vLp = im->vLp.data();
+    float* vRp = im->vRp.data();
+    std::memcpy(vLp, vL, n * sizeof(float));
+    std::memcpy(vRp, vR, n * sizeof(float));
+    dcRemoveBlock(vLp, n, im->fs);
+    dcRemoveBlock(vRp, n, im->fs);
     float H = std::pow(10.0f, -3.0f/20.0f);
-    auto applyHeadroom = [&](std::vector<float>& v, const std::vector<float>& x) {
-        std::vector<float> y(n);
-        for (size_t i=0;i<n;++i) y[i]=x[i]+v[i];
+    auto applyHeadroom = [&](float* v, const float* x, float* yout) {
+        for (size_t i=0;i<n;++i) yout[i]=x[i]+v[i];
         float peak=0;
-        for (size_t i=0;i<n;++i) if (std::fabs(y[i])>peak) peak=std::fabs(y[i]);
+        for (size_t i=0;i<n;++i) if (std::fabs(yout[i])>peak) peak=std::fabs(yout[i]);
         float sc=1.0f;
-        if (peak > H && peak > 0) { sc = H/peak; for (size_t i=0;i<n;++i) v[i]*=sc; for (size_t i=0;i<n;++i) y[i]=x[i]+v[i]; }
-        return y;
+        if (peak > H && peak > 0) { sc = H/peak; for (size_t i=0;i<n;++i) v[i]*=sc; for (size_t i=0;i<n;++i) yout[i]=x[i]+v[i]; }
     };
-    std::vector<float> yL = applyHeadroom(vLp, xL);
-    std::vector<float> yR = applyHeadroom(vRp, xR);
+    float* yL = im->yL.data();
+    float* yR = im->yR.data();
+    applyHeadroom(vLp, xL, yL);
+    applyHeadroom(vRp, xR, yR);
 
     for (size_t i = 0; i < n; ++i) outLeft[i] = yL[i];
     for (size_t i = 0; i < n; ++i) outRight[i] = yR[i];
