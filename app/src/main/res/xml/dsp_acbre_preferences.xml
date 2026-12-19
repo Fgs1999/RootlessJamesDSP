@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <androidx.preference.PreferenceCategory
+        android:title="@string/acbre_title"
+        app:iconSpaceReserved="false">
+        <me.timschneeberger.rootlessjamesdsp.preference.MaterialSeekbarPreference
+            android:key="@string/key_acbre_amount"
+            android:title="@string/acbre_amount"
+            android:defaultValue="0.0"
+            app:minValue="0.0"
+            app:maxValue="1.0"
+            app:seekBarStep="0.01"
+            app:showSeekBarValue="true"
+            app:precision="2"
+            app:iconSpaceReserved="false" />
+        <me.timschneeberger.rootlessjamesdsp.preference.MaterialSeekbarPreference
+            android:key="@string/key_acbre_depth"
+            android:title="@string/acbre_depth"
+            android:defaultValue="0.5"
+            app:minValue="0.0"
+            app:maxValue="1.0"
+            app:seekBarStep="0.01"
+            app:showSeekBarValue="true"
+            app:precision="2"
+            app:iconSpaceReserved="false" />
+        <me.timschneeberger.rootlessjamesdsp.preference.MaterialSeekbarPreference
+            android:key="@string/key_acbre_punch"
+            android:title="@string/acbre_punch"
+            android:defaultValue="0.5"
+            app:minValue="0.0"
+            app:maxValue="1.0"
+            app:seekBarStep="0.01"
+            app:showSeekBarValue="true"
+            app:precision="2"
+            app:iconSpaceReserved="false" />
+        <me.timschneeberger.rootlessjamesdsp.preference.MaterialSeekbarPreference
+            android:key="@string/key_acbre_harmonics"
+            android:title="@string/acbre_harmonics"
+            android:defaultValue="0.5"
+            app:minValue="0.0"
+            app:maxValue="1.0"
+            app:seekBarStep="0.01"
+            app:showSeekBarValue="true"
+            app:precision="2"
+            app:iconSpaceReserved="false" />
+    </androidx.preference.PreferenceCategory>
+</PreferenceScreen>

@@ -215,6 +215,12 @@
     <string name="liveprog_edit_header">Edit selected script</string>
     <string name="liveprog_edit">Open active script in built-in editor</string>
 
+    <string name="acbre_title">ACBRE</string>
+    <string name="acbre_amount">Amount</string>
+    <string name="acbre_depth">Depth</string>
+    <string name="acbre_punch">Punch</string>
+    <string name="acbre_harmonics">Harmonics</string>
+
     <string name="tube_enable">Analog modelling</string>
     <string name="tube_drive">Preamp</string>
 
