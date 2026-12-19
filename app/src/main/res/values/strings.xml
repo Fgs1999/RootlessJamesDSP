@@ -216,6 +216,7 @@
     <string name="liveprog_edit">Open active script in built-in editor</string>
 
     <string name="acbre_title">ACBRE</string>
+    <string name="acbre_enable">ACBRE</string>
     <string name="acbre_amount">Amount</string>
     <string name="acbre_depth">Depth</string>
     <string name="acbre_punch">Punch</string>

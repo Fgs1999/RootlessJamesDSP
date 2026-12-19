@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
-    <androidx.preference.PreferenceCategory
-        android:title="@string/acbre_title"
+    <me.timschneeberger.rootlessjamesdsp.preference.SwitchPreferenceGroup
+        android:key="@string/key_acbre_enable"
+        android:defaultValue="true"
+        android:disableDependentsState="false"
+        android:title="@string/acbre_enable"
+        android:icon="@drawable/ic_tune_vertical_variant_24dp"
         app:iconSpaceReserved="false">
         <me.timschneeberger.rootlessjamesdsp.preference.MaterialSeekbarPreference
             android:key="@string/key_acbre_amount"
@@ -44,5 +48,5 @@
             app:showSeekBarValue="true"
             app:precision="2"
             app:iconSpaceReserved="false" />
-    </androidx.preference.PreferenceCategory>
+    </me.timschneeberger.rootlessjamesdsp.preference.SwitchPreferenceGroup>
 </PreferenceScreen>

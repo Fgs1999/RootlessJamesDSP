@@ -142,6 +142,7 @@
     <string name="key_output_postgain" translatable="false">output_postgain</string>
 
     <!-- ACBRE -->
+    <string name="key_acbre_enable" translatable="false">acbre_enable</string>
     <string name="key_acbre_amount" translatable="false">acbre_amount</string>
     <string name="key_acbre_depth" translatable="false">acbre_depth</string>
     <string name="key_acbre_punch" translatable="false">acbre_punch</string>
