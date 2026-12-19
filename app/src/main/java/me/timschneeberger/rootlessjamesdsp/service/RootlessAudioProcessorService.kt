@@ -404,7 +404,7 @@ class RootlessAudioProcessorService : BaseAudioProcessorService() {
     private fun applyAcbreConfig() {
         if (acbreHandle == 0L) return
         try {
-            val enabled = preferences.get<Boolean>(R.string.key_acbre_enable, true)
+            val enabled = preferences.get<Boolean>(R.string.key_acbre_enable, true, Boolean::class)
             val amount = if (enabled) preferences.get<Float>(R.string.key_acbre_amount, 0.0f, Float::class) else 0.0f
             val depth = preferences.get<Float>(R.string.key_acbre_depth, 0.5f, Float::class)
             val punch = preferences.get<Float>(R.string.key_acbre_punch, 0.5f, Float::class)
