@@ -2,7 +2,7 @@
 
 Fecha: 2026-12-18
 Rama de trabajo: `BassProcesor` (creada desde `master` en `62238c2009cb79f84cb66dfcd7b53965b165e942`).
-Estado global: **INFRAESTRUCTURA PREPARADA — PENDIENTE DE COMPILACIÓN EN GITHUB ACTIONS.**
+Estado global: **Etapas A–F implementadas y pusheadas a `BassProcesor`; CI verde en la última ejecución (commit `07886836`). Pendiente de ejecución sobre el commit actual (`2b105680`) y de Etapas G–J.**
 
 Este informe distingue de forma explícita entre infraestructura preparada, compilado, integrado, funcional, validado técnicamente y validado perceptualmente. Hasta la fecha solo existe infraestructura preparada y pruebas host del esqueleto; ninguna ABI Android está compilada ni validada.
 
